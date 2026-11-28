@@ -1,3 +1,30 @@
+# Northstar
+
+Northstar continues the work of **VIctory-Belobug-AMD**
+(`github.com/Belobug/VIctory-Belobug-AMD`, no longer public), and is based on
+its `a-publier` branch (commit `cd8dfc0`). That repository was itself a fork
+of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer that
+runs an Xbox Series title natively on Windows from files the user supplies.
+All of their history and credits are kept here, under the same license
+(GPL-3.0, see `LICENSE`).
+
+What Northstar adds on top of `a-publier` so far:
+
+- **Ghost-like characters fixed** with renderer port 5 (`VICTORY_PORT_CBV=1`):
+  constant buffers the title rewrites in place every frame are copied at
+  submission instead of read in place (`VICTORY_PORT_CBV_HOT`, on by default).
+- **AMD compiler crashes on compute pipelines avoided**: a buffer's size is
+  asked through a handle of its own (`VICTORY_SIZE_OWN_HANDLE=1`, from
+  upstream pull request #252), checked on an RX 9060 XT.
+- **Device method 0x218 (`DeserializeComputePipelineStateX`)**: about 2,700 of
+  the title's compute programs come only through it. It is implemented but
+  **off by default** (`VICTORY_FSPX=1`): most of those programs do not
+  translate correctly yet.
+
+The rest of this file is the README of `a-publier` as it was.
+
+---
+
 # VIctory on an RX 7900 XTX
 
 A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer
