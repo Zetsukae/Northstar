@@ -656,7 +656,72 @@ pub(crate) extern "system" fn create_compute_x(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
+    #[cfg(feature = "diagnostics")]
+    // SAFETY: the title passes a description or null.
+    if let Some(head) = unsafe { desc.as_ref() }
+        && !head.stage.code.is_null()
+    {
+        // SAFETY: the title passes `size` bytes of shader code.
+        let bytes = unsafe { std::slice::from_raw_parts(head.stage.code, head.stage.size) };
+        if let Ok(c) = victory_shader::dxbc::Container::parse(bytes)
+            && let Some(part) = c.part(victory_shader::dxbc::FourCC::ACCC)
+            && let Some(code) = fspx_code(part.data)
+        {
+            fallback::note(false, blake3::hash(code).as_bytes()[..8].try_into().unwrap_or([0; 8]));
+        }
+    }
     create_compute(this, desc, iid, out)
+}
+
+/// The kind-6 entry (the program's code) of an `FSPX` payload.
+#[cfg(feature = "diagnostics")]
+fn fspx_code(part: &[u8]) -> Option<&[u8]> {
+    let word = |at: usize| part.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    if part.get(..4)? != b"FSPX" {
+        return None;
+    }
+    for i in 0..word(8)? as usize {
+        let at = 0x10 + 16 * i;
+        if word(at)? == 6 {
+            let (offset, size) = (word(at + 4)? as usize, word(at + 8)? as usize);
+            return part.get(offset..offset + size);
+        }
+    }
+    None
+}
+
+/// Diagnostics: whether the programs refused by device method 0x218 come
+/// back through 0x1f0 (the caller's fallback, with the whole container), by
+/// the hash of their code. Logged at every power of two of either count.
+#[cfg(feature = "diagnostics")]
+mod fallback {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    struct Seen {
+        refused: HashSet<[u8; 8]>,
+        through_x: HashSet<[u8; 8]>,
+    }
+
+    static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+
+    /// A program's code hash, seen refused by 0x218 or (`refused` false)
+    /// through 0x1f0.
+    pub(super) fn note(refused: bool, code: [u8; 8]) {
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        let s = seen.get_or_insert_with(|| Seen { refused: HashSet::new(), through_x: HashSet::new() });
+        let new = if refused { s.refused.insert(code) } else { s.through_x.insert(code) };
+        let n = if refused { s.refused.len() } else { s.through_x.len() };
+        if new && n.is_power_of_two() {
+            let both = s.refused.intersection(&s.through_x).count();
+            tracing::info!(
+                refused_by_0x218 = s.refused.len(),
+                through_0x1f0 = s.through_x.len(),
+                refused_then_through_0x1f0 = both,
+                "FSPX programs by path (code hashes)"
+            );
+        }
+    }
 }
 
 /// Device method 0x218: a compute pipeline from the pieces of an `FSPX`
@@ -715,6 +780,10 @@ pub(crate) extern "system" fn create_compute_fspx(
     }
     let container = fspx_container(&entries);
     if !fspx_wanted(&container) {
+        #[cfg(feature = "diagnostics")]
+        if let Some((_, code)) = entries.iter().find(|e| e.0 == 6) {
+            fallback::note(true, blake3::hash(code).as_bytes()[..8].try_into().unwrap_or([0; 8]));
+        }
         // SAFETY: the title's out pointer (checked above).
         unsafe { *out = std::ptr::null() };
         return E_NOTIMPL;
