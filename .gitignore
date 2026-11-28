@@ -76,3 +76,7 @@
 *.swp
 Thumbs.db
 .DS_Store
+
+# Microsoft GDKX documentation and samples the user keeps here for reference
+# (proprietary, never committed): docs/gdkx/docs, docs/gdkx/samples.
+/docs/gdkx/
