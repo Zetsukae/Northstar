@@ -659,6 +659,115 @@ pub(crate) extern "system" fn create_compute_x(
     create_compute(this, desc, iid, out)
 }
 
+/// Device method 0x218: a compute pipeline from the pieces of an `FSPX`
+/// payload `(desc, iid, out)`, the console's `DeserializeComputePipelineStateX`
+/// (named so in the AMD FidelityFX DLL's own messages; its caller falls back
+/// to [`create_compute_x`] when this fails, with the payload in a container).
+/// The description: the root signature at `+0x00`, then (pointer, size)
+/// pairs for the payload's entries of kind 0 (dispatch state, `+0x08`),
+/// kind 1 (`+0x18`), kind 6 (the program, `+0x28`) and kind 7 (records,
+/// `+0x38`). The layout matches what the title passed in our runs (28, 20,
+/// 832 and 472 bytes) and the description of the call in the Leonida
+/// project's notes (docs/d3d12_command_objects.md, docs/fspx.md).
+///
+/// The pieces are put back into an `FSPX` payload in the `ACCC` part of a
+/// container of their own, which the translator reads as it reads the
+/// containers [`create_compute_x`] is given
+/// ([`victory_shader::native::fspx_program`]); then as that method.
+pub(crate) extern "system" fn create_compute_fspx(
+    this: This,
+    desc: *const u8,
+    iid: *const Iid,
+    out: *mut This,
+) -> HRESULT {
+    if desc.is_null() || out.is_null() {
+        return E_INVALIDARG;
+    }
+    #[cfg(windows)]
+    let read = |at: u64, len: usize| -> Option<Vec<u8>> {
+        let mut bytes = vec![0u8; len];
+        (at != 0 && crate::host::read_into(at as *const u8, &mut bytes)).then_some(bytes)
+    };
+    #[cfg(not(windows))]
+    let read = |_: u64, _: usize| None::<Vec<u8>>;
+    let Some(words) = read(desc as u64, 0x48) else {
+        return E_INVALIDARG;
+    };
+    let word = |i: usize| u64::from_le_bytes(words[8 * i..8 * i + 8].try_into().unwrap_or([0; 8]));
+    // (kind, pointer, size) of the four entries; an empty one is left out.
+    const LARGEST: u64 = 1 << 20;
+    let mut entries: Vec<(u32, Vec<u8>)> = Vec::new();
+    for (k, kind) in [0u32, 1, 6, 7].into_iter().enumerate() {
+        let (at, size) = (word(1 + 2 * k), word(2 + 2 * k));
+        if size == 0 {
+            continue;
+        }
+        if size > LARGEST {
+            return E_INVALIDARG;
+        }
+        let Some(bytes) = read(at, size as usize) else {
+            return E_INVALIDARG;
+        };
+        entries.push((kind, bytes));
+    }
+    if !entries.iter().any(|e| e.0 == 0) || !entries.iter().any(|e| e.0 == 6) {
+        return E_INVALIDARG;
+    }
+    let container = fspx_container(&entries);
+    // Diagnostics (`VICTORY_FSPX_DUMP=<folder>`): the containers made here,
+    // one file each, named by their digest.
+    #[cfg(feature = "diagnostics")]
+    if let Some(dir) = std::env::var_os("VICTORY_FSPX_DUMP") {
+        let name: String = container[4..12].iter().map(|b| format!("{b:02x}")).collect();
+        let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}.dxbc")), &container);
+    }
+    let head = ComputeHead {
+        root: word(0) as usize as This,
+        stage: Bytecode { code: container.as_ptr(), size: container.len() },
+    };
+    // The shader's bytes are copied ([`copy`]): the container may go.
+    create_compute(this, &head, iid, out)
+}
+
+/// A container whose only part is an `ACCC` part holding an `FSPX` payload
+/// of `entries` (kind, bytes): "FSPX", version 1, entry count, total size,
+/// then 16-byte entries (kind, offset, size, 0) and the entries' bytes, each
+/// on 4 bytes.
+fn fspx_container(entries: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(b"FSPX");
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    payload.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let mut at = 0x10 + 16 * entries.len();
+    for (kind, bytes) in entries {
+        for word in [*kind, at as u32, bytes.len() as u32, 0] {
+            payload.extend_from_slice(&word.to_le_bytes());
+        }
+        at = (at + bytes.len()).next_multiple_of(4);
+    }
+    for (_, bytes) in entries {
+        payload.extend_from_slice(bytes);
+        payload.resize(payload.len().next_multiple_of(4), 0);
+    }
+    let total = payload.len() as u32;
+    payload[12..16].copy_from_slice(&total.to_le_bytes());
+    // "DXBC", a digest (of the payload: the container's name in the logs),
+    // version 1.0, total size, one part at 0x24.
+    let mut c = Vec::with_capacity(0x2c + payload.len());
+    c.extend_from_slice(b"DXBC");
+    c.extend_from_slice(&blake3::hash(&payload).as_bytes()[..16]);
+    c.extend_from_slice(&1u16.to_le_bytes());
+    c.extend_from_slice(&0u16.to_le_bytes());
+    c.extend_from_slice(&((0x2c + payload.len()) as u32).to_le_bytes());
+    c.extend_from_slice(&1u32.to_le_bytes());
+    c.extend_from_slice(&0x24u32.to_le_bytes());
+    c.extend_from_slice(b"ACCC");
+    c.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    c.extend_from_slice(&payload);
+    c
+}
+
 /// A pipeline described as a stream: its size and the subobjects, each a
 /// type then its data, padded to 8 bytes.
 #[repr(C)]
@@ -802,6 +911,44 @@ pub fn save_pipeline_cache() {
 
 #[cfg(test)]
 mod tests {
+    /// The pieces of a `DeserializeComputePipelineStateX` description, put
+    /// back into a container, read as the program they came from.
+    #[test]
+    fn fspx_pieces_make_a_container_the_translator_reads() {
+        // Kind 0: thread-group size 64x2x1, wave32 flag clear (wave64),
+        // RSRC1 with 3 VGPR granules, RSRC2.
+        let mut packet = vec![0u8; 0x1c];
+        for (i, n) in [64u16, 2, 1].iter().enumerate() {
+            packet[0x0c + 2 * i..0x0e + 2 * i].copy_from_slice(&n.to_le_bytes());
+        }
+        packet[0x14..0x18].copy_from_slice(&2u32.to_le_bytes());
+        packet[0x18..0x1c].copy_from_slice(&0x84u32.to_le_bytes());
+        // Kind 6: two dwords of code (s_endpgm twice).
+        let code: Vec<u8> = [0xbf81_0000u32, 0xbf81_0000].iter().flat_map(|w| w.to_le_bytes()).collect();
+        // Kind 7: the metadata header (code dwords at +8), no records.
+        let mut meta = vec![0u8; 0x18];
+        meta[0..4].copy_from_slice(&0x403u32.to_le_bytes());
+        meta[8..12].copy_from_slice(&2u32.to_le_bytes());
+        let hash = vec![7u8; 20];
+        let container = super::fspx_container(&[(0, packet), (1, hash), (6, code.clone()), (7, meta)]);
+        let c = victory_shader::dxbc::Container::parse(&container).expect("a container");
+        let part = c.part(victory_shader::dxbc::FourCC::ACCC).expect("an ACCC part");
+        let programs = victory_shader::native::native_programs(part.data).expect("an FSPX payload");
+        assert_eq!(programs.len(), 1);
+        let p = &programs[0];
+        assert_eq!(p.stage, victory_shader::native::HwStage::Cs);
+        assert!(p.wave64);
+        assert_eq!(p.vgprs, 12);
+        assert_eq!(p.code, code);
+        match &p.io {
+            victory_shader::native::StageIo::Cs(io) => {
+                assert_eq!(io.threads, [64, 2, 1]);
+                assert_eq!(io.rsrc2, 0x84);
+            }
+            other => panic!("not a compute program: {other:?}"),
+        }
+    }
+
     #[cfg(all(windows, feature = "diagnostics"))]
     #[test]
     fn skip_hashes_accepts_full_hashes_only() {

@@ -510,6 +510,8 @@ pub fn fspx_program(part: &[u8]) -> Result<NativeProgram, ShaderError> {
     let granules = (u32_at(packet, PACKET_RSRC1)? & 0x3F) + 1;
     let vgprs = (granules * if wave64 { 4 } else { 8 }).min(256) as u16;
     let threads = |i: usize| u16_at(packet, PACKET_THREADS + 2 * i).map(u32::from);
+    // User SGPRs the program starts with (COMPUTE_PGM_RSRC2.USER_SGPR).
+    let user_sgprs = u32_at(packet, PACKET_RSRC2)? >> 1 & 0x1F;
     let mut layout: Vec<RootParam> = Vec::new();
     let mut used = Vec::new();
     for e in meta
@@ -546,6 +548,13 @@ pub fn fspx_program(part: &[u8]) -> Result<NativeProgram, ShaderError> {
             RootType::Descriptor => 2,
             // The code holds its words; no user data.
             RootType::ImmediateSampler => 0,
+            // Root constants: the records do not say how many. In the
+            // programs the game creates through
+            // `DeserializeComputePipelineStateX` (2,680 seen, a constant
+            // buffer at a high register) they are the last parameter, so
+            // they run to the last user SGPR; only the dwords the code reads
+            // are bound.
+            RootType::Constants => user_sgprs.saturating_sub(u32::from(u.user_data)).max(1),
             _ => return Err(Malformed("an FSPX resource of an unknown root type")),
         };
         if sgprs > 0 && !layout.iter().any(|p| p.slot == u.slot) {
