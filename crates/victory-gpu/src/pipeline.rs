@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::mem::offset_of;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::object::{self, E_INVALIDARG, HRESULT, Iid, Object, PIPELINE, Table, This, guid};
+use crate::object::{self, E_INVALIDARG, E_NOTIMPL, HRESULT, Iid, Object, PIPELINE, Table, This, guid};
 use crate::resource::PAGEABLE_IIDS;
 
 const PIPELINE_IIDS: [Iid; 4] = [
@@ -714,6 +714,11 @@ pub(crate) extern "system" fn create_compute_fspx(
         return E_INVALIDARG;
     }
     let container = fspx_container(&entries);
+    if !fspx_wanted(&container) {
+        // SAFETY: the title's out pointer (checked above).
+        unsafe { *out = std::ptr::null() };
+        return E_NOTIMPL;
+    }
     // Diagnostics (`VICTORY_FSPX_DUMP=<folder>`): the containers made here,
     // one file each, named by their digest.
     #[cfg(feature = "diagnostics")]
@@ -727,6 +732,30 @@ pub(crate) extern "system" fn create_compute_fspx(
     };
     // The shader's bytes are copied ([`copy`]): the container may go.
     create_compute(this, &head, iid, out)
+}
+
+/// Whether the pipeline of `container` (made by [`create_compute_fspx`]) is
+/// made: `VICTORY_FSPX=1` (off by default), and with `VICTORY_FSPX_PART=k/n`
+/// only those whose digest's first byte is k modulo n, to find a program
+/// that goes wrong by halves. Off, the method fails as before and the title
+/// goes without these pipelines: with all 542 that translate made, the
+/// world stayed black after the first cinematic (2026-11-28).
+fn fspx_wanted(container: &[u8]) -> bool {
+    static WANTED: OnceLock<Option<(u32, u32)>> = OnceLock::new();
+    let wanted = *WANTED.get_or_init(|| {
+        if !std::env::var_os("VICTORY_FSPX").is_some_and(|v| v == "1") {
+            return None;
+        }
+        let part = std::env::var("VICTORY_FSPX_PART").ok().and_then(|p| {
+            let (k, n) = p.split_once('/')?;
+            let (k, n) = (k.trim().parse::<u32>().ok()?, n.trim().parse::<u32>().ok()?);
+            (n > 0 && k < n).then_some((k, n))
+        });
+        let part = part.unwrap_or((0, 1));
+        tracing::info!(part = format_args!("{}/{}", part.0, part.1), "compute pipelines of device method 0x218 made");
+        Some(part)
+    });
+    wanted.is_some_and(|(k, n)| u32::from(container[4]) % n == k)
 }
 
 /// A container whose only part is an `ACCC` part holding an `FSPX` payload
