@@ -11,6 +11,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
+pub mod camera;
 pub mod clock;
 
 /// Whether the frame counter is shown.

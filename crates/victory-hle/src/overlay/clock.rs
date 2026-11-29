@@ -15,6 +15,11 @@ static FROZEN: AtomicBool = AtomicBool::new(false);
 /// The time held while frozen.
 static HELD: Mutex<(u32, u32)> = Mutex::new((0, 0));
 
+/// The title's image: base and size (0 before it is mapped).
+pub(crate) fn image() -> (usize, usize) {
+    (IMAGE[0].load(Relaxed), IMAGE[1].load(Relaxed))
+}
+
 /// Told by the launcher once the title's image is mapped.
 pub fn title_image(base: usize, size: usize) {
     IMAGE[0].store(base, Relaxed);
@@ -29,6 +34,8 @@ pub fn title_image(base: usize, size: usize) {
         }
         _ => {}
     }
+    #[cfg(all(windows, feature = "diagnostics"))]
+    super::camera::diagnostics();
     // `VICTORY_CLOCK_POKE=<seconds>:<offset>:<u32|f32>:<value>;...`: writes
     // each value into the image at those times and logs the clock after.
     #[cfg(all(windows, feature = "diagnostics"))]
@@ -212,7 +219,7 @@ pub fn freeze(on: bool) {
 /// few seconds; the first writers are logged with the code around them and
 /// their registers at the write.
 #[cfg(all(windows, feature = "diagnostics"))]
-mod writer {
+pub(crate) mod writer {
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 
     use windows_sys::Win32::Foundation::{CloseHandle, EXCEPTION_SINGLE_STEP};
@@ -336,7 +343,7 @@ mod writer {
         b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
     }
 
-    pub(super) fn watch(at: usize, base: usize, size: usize) {
+    pub(crate) fn watch(at: usize, base: usize, size: usize) {
         // SAFETY: a handler of ours, removed below.
         let handler = unsafe { AddVectoredExceptionHandler(1, Some(caught)) };
         let armed = arm(at);
@@ -387,7 +394,7 @@ mod writer {
 /// `VICTORY_CLOCK_SCAN=1`: finds dwords of the title's image that count
 /// like a clock's minutes.
 #[cfg(all(windows, feature = "diagnostics"))]
-mod scan {
+pub(crate) mod scan {
     use std::collections::BTreeMap;
     use std::sync::atomic::Ordering::Relaxed;
     use std::time::{Duration, Instant};
@@ -397,7 +404,7 @@ mod scan {
 
     use super::IMAGE;
 
-    fn bytes(at: usize, len: usize) -> Vec<u8> {
+    pub(crate) fn bytes(at: usize, len: usize) -> Vec<u8> {
         let mut out = vec![0u8; len];
         // Page by page: one page that cannot be read leaves zeros.
         for start in (0..len).step_by(4096) {
@@ -412,7 +419,7 @@ mod scan {
     }
 
     /// The writable sections of the image: (offset, length).
-    fn sections(base: usize) -> Vec<(usize, usize)> {
+    pub(crate) fn sections(base: usize) -> Vec<(usize, usize)> {
         let head = bytes(base, 4096);
         let word = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap_or([0; 4])) as usize;
         let half = |at: usize| u16::from_le_bytes(head[at..at + 2].try_into().unwrap_or([0; 2])) as usize;
