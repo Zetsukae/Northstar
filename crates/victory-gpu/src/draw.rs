@@ -4506,17 +4506,22 @@ fn readable(list: &HostList, kind: ResourceType, view: &View) {
 
 /// The pixel shaders whose draws get their slots listed
 /// ([`State::slots_text`]): `VICTORY_LIST_SLOTS`, hash prefixes separated
-/// by commas. None by default.
+/// by commas, and the terrain's.
 #[cfg(feature = "diagnostics")]
 fn list_slots() -> &'static [String] {
     static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     LIST.get_or_init(|| {
-        std::env::var("VICTORY_LIST_SLOTS")
+        // The terrain's pixel shaders (`PS_DeferredTexturedStdNC`) always:
+        // the listing is made for captured frames alone, and the ground by
+        // the water drew nothing in any of its targets (2026-11-29).
+        let mut list: Vec<String> = std::env::var("VICTORY_LIST_SLOTS")
             .unwrap_or_default()
             .split(',')
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty())
-            .collect()
+            .collect();
+        list.extend(["d9fcb8a4425fc59b", "43fc2af1f70920f1"].map(String::from));
+        list
     })
 }
 
