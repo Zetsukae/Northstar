@@ -3288,11 +3288,14 @@ impl HostHeap {
             if tag != VIEW_TAG {
                 continue;
             }
-            // Only slots never made at all, and only views of textures the
-            // title placed itself: buffer views are made when something
+            // Only views of textures the title placed itself, made from
+            // another record or none: buffer views are made when something
             // reads them, on purpose (made all, they were millions of slots
-            // and host copies).
-            if self.made.get(index).unwrap_or(0) != 0 {
+            // and host copies). The terrain's lookup table is written anew
+            // as the player moves (16x4, 16x9, 16x12 ...): made once from an
+            // older record, a newer one went unseen.
+            let key = u64::from(generation) << 32 | u64::from(i);
+            if self.made.get(index).unwrap_or(0) == key {
                 continue;
             }
             let Some(View::Placed(false, resource, _)) = view_at(i, generation) else { continue };
