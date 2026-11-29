@@ -1610,7 +1610,10 @@ fn held(handle: u64, new: Option<[u32; 2]>) {
         .then(|| entry([i, generation]))
         .flatten()
         .filter(|&[i, generation]| views_read().is_value_entry(i, generation));
-    let new = new.and_then(entry);
+    // (A copied record may name any view: only a value entry is held.)
+    let new = new
+        .and_then(entry)
+        .filter(|&[i, generation]| views_read().is_value_entry(i, generation));
     if old.is_none() && new.is_none() || old == new {
         return;
     }
@@ -1782,6 +1785,16 @@ pub(crate) extern "system" fn copy_simple(_: This, count: u32, dst: u64, src: u6
     };
     let len = u64::from(count) * step;
     if dst != 0 && src != 0 {
+        // A copied record holds its value view as a written one does
+        // ([`held`]): left out, the view was freed once its first slot was
+        // written again while the copies still named it, and what they
+        // showed went black half a minute later (the sand, 2026-11-29).
+        if sweeps() {
+            for i in 0..u64::from(count) {
+                let words = record_at(src + i * step).map(|[_, i, generation]| [i, generation]);
+                held(dst + i * step, words);
+            }
+        }
         // SAFETY: both ranges are descriptor slots the title owns.
         #[cfg(windows)]
         unsafe {
