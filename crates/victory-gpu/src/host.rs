@@ -10529,11 +10529,19 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             bottom: height as i32,
         };
         AdjustWindowRect(&mut rect, WS_OVERLAPPEDWINDOW, false)?;
-        CreateWindowExW(
+        // `VICTORY_START_HIDDEN=<file>` (a launcher that shows a picture of
+        // its own while the title starts): the window is made out of sight
+        // and shown when that file is there.
+        let hidden = std::env::var_os("VICTORY_START_HIDDEN").filter(|file| !file.is_empty());
+        let style = match hidden {
+            Some(_) => WS_OVERLAPPEDWINDOW,
+            None => WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        };
+        let made = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
             w!("VIctory"),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             rect.right - rect.left,
@@ -10542,7 +10550,22 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
             None,
             Some(instance.into()),
             None,
-        )
+        );
+        if let (Ok(window), Some(file)) = (&made, hidden) {
+            let window = window.0 as usize;
+            let _ = std::thread::Builder::new().name("victory-window-shown".into()).spawn(move || {
+                while !std::path::Path::new(&file).exists() {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                let window = HWND(window as *mut _);
+                // SAFETY: our own window, shown and brought to the front.
+                unsafe {
+                    let _ = ShowWindow(window, SW_SHOW);
+                    let _ = SetForegroundWindow(window);
+                }
+            });
+        }
+        made
     }
 }
 
