@@ -10515,7 +10515,7 @@ extern "system" fn window_proc(
 }
 
 fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
-    const CLASS: PCWSTR = w!("VIctory");
+    const CLASS: PCWSTR = w!("Northstar");
     // SAFETY: registers our class once and creates a window of it.
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -10546,7 +10546,7 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
         let made = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             CLASS,
-            w!("VIctory"),
+            w!("Northstar"),
             style,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
