@@ -12369,6 +12369,36 @@ impl<'a> Lower<'a> {
         if let Some(x) = extra {
             off = self.s.m.bin(c, Bin::Add, off, x);
         }
+        if matches!(src, Source::Built { address, .. } if address.param == CODE) {
+            // A table the compiler appends to the code, read per lane at a
+            // byte offset through a descriptor built around `s_getpc_b64`
+            // (the colour-table bake's curve knots, made raw: stride 0, so
+            // the offset is the byte). As `code_dword` for scalar loads.
+            // Refused before, and silently: the load's registers were left
+            // without a value, which a guarded write of the register after
+            // the join took as 0, so every lane's curve read 0 and the
+            // title's picture went one grey (the FSPX form of e4fa337a
+            // through device method 0x218, 2026-11-28).
+            if store || atomic.is_some() || typed || format.is_some() || narrow.is_some() {
+                return Err("a code table accessed other than by loading dwords");
+            }
+            if let Some(index) = index {
+                // (A stride of 0 in the descriptor: the index adds nothing.)
+                let _ = index;
+                return Err("a code table read by index");
+            }
+            let Some(Operand::Vector { reg, .. }) = *data else {
+                return Err("a buffer result");
+            };
+            for k in 0..count {
+                let c = self.cur;
+                let four = self.s.m.i32(4 * k);
+                let a = self.s.m.bin(c, Bin::Add, off, four);
+                let x = self.code_dword(a)?;
+                self.write(inst, Reg::V(reg + k as u8), x, guard);
+            }
+            return Ok(());
+        }
         // A buffer the program picks from the view heap by an index it
         // computes: no used-resource entry gives its stride, the host's
         // table by heap slot does; the access becomes a raw one at the
@@ -14022,6 +14052,35 @@ mod tests {
             let words: Vec<u32> = head.iter().chain(&tail).copied().collect();
             lowers(&words, 0).unwrap();
         }
+    }
+
+    /// A buffer load through a descriptor built around a table in the
+    /// code (`s_getpc_b64`, the table's distance added, a raw view of 24
+    /// bytes) reads the table's dwords, as a scalar load does. (The FSPX
+    /// form of the title's colour-table bake reads its curve knots so; left
+    /// without a value the load made every lane's curve 0.)
+    #[test]
+    fn a_table_in_the_code_is_read_by_buffer_loads_too() {
+        let words = [
+            0xBE84_1F00, // s_getpc_b64 s[4:5]
+            0xBE86_0398, // s_mov_b32 s6, 24
+            0xBE87_03FF,
+            0x3101_6FAC, // s_mov_b32 s7, 0x31016fac
+            0x8004_FF04,
+            0x0000_0028, // s_add_u32 s4, s4, 0x28 (the table below)
+            0xE030_1000,
+            0x8001_0100, // buffer_load_dword v1, v0, s[4:7], 0 offen
+            0xD834_0000,
+            0x0000_0100, // ds_write_b32 v0, v1
+            S_ENDPGM,
+            0x3F80_0000, // the table: 1.0, 2.0, 3.0, 4.0, 5.0, 6.0
+            0x4000_0000,
+            0x4040_0000,
+            0x4080_0000,
+            0x40A0_0000,
+            0x40C0_0000,
+        ];
+        lowers(&words, 1 << 15).expect("a code table read per lane");
     }
 
     #[test]

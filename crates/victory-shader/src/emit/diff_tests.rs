@@ -1297,3 +1297,178 @@ fn translated_compute_matches_pc() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// Two compute programs that build the same 3D colour table (a title's
+/// program as device method 0x218 gives it and its twin as 0x1f0 does),
+/// dispatched with the same synthetic parameter block and constants, must
+/// write the same table. Only with `VICTORY_DIFF_PAIR=<a.dxbc>;<b.dxbc>`:
+/// the containers are not in the repository.
+///
+/// The programs bind one descriptor table (root slot 1, user-data dword
+/// 5): a structured buffer at dword 0 (read raw: the host binds raw twins),
+/// the table at dword 8 (a 3D RGBA UAV), constants at dword 16.
+#[test]
+fn two_colour_table_programs_agree() {
+    use super::host::{Dispatch, Stride, View};
+    let Ok(pair) = std::env::var("VICTORY_DIFF_PAIR") else {
+        eprintln!("no VICTORY_DIFF_PAIR; skipped");
+        return;
+    };
+    let Some((a, b)) = pair.split_once(';') else {
+        panic!("VICTORY_DIFF_PAIR: two paths separated by ';'");
+    };
+    let host = match Host::new(false) {
+        Ok(host) => host,
+        Err(e) => {
+            eprintln!("no SM 6.6 device ({e}); skipped");
+            return;
+        }
+    };
+    let side = 32u32;
+    // Positive pseudo-random floats in [0.5, 2): every field the programs
+    // read (curve knots, scales, logarithm arguments) is a sane number.
+    let mut seed = 0x9E37_79B9u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (0.5 + 1.5 * (seed >> 8) as f32 / (1u32 << 24) as f32).to_bits()
+    };
+    let block: Vec<u32> = (0..4096).map(|_| next()).collect();
+    let mut constants: Vec<u32> = (0..64).map(|_| next()).collect();
+    constants[0] = (1.0 / (side - 1) as f32).to_bits();
+    let views = [
+        View::Buffer {
+            data: &block,
+            stride: Stride::Raw,
+        },
+        View::Texture3dUav(side, side, side),
+        View::Cbv(&constants),
+    ];
+    let samplers: [D3D12_SAMPLER_DESC; 0] = [];
+    let f = |x: u32| f32::from_bits(x);
+    // `VICTORY_DIFF_PROBES=<hex code offset>:<first vgpr>,...`: the first
+    // program again with a jump from that offset to its final store, which
+    // then stores v[first..first+4]: what a register holds there, per
+    // texel (distinct values, and the texels (0,0,0), (1,0,0), (0,1,0),
+    // (0,0,1)). The store sequence (`s_load_dwordx8 s[16:23]`, `image_store
+    // v[8:11], v[2:4]`) is found by its encoding.
+    let run = |container: &[u8], what: &str| -> Vec<u32> {
+        let shader = translate(container).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let (root, pso) = host.compute_pipeline(&shader).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let mut data = vec![0u32; (shader.user_data_dwords() as usize).max(1)];
+        for u in &shader.user_data {
+            data[u.index as usize] = match (u.root, u.slot) {
+                (RootType::Table, 1) => 0,
+                (RootType::Other(_), _) => 0,
+                other => panic!("{what}: unexpected user data {other:?}"),
+            };
+        }
+        host.dispatch(
+            &root,
+            &pso,
+            &Dispatch {
+                roots: vec![(0, Root::Constants(data))],
+                views: &views,
+                samplers: &samplers,
+                groups: [side / 16, side / 16, side],
+            },
+        )
+        .unwrap_or_else(|e| panic!("{what}: {e}"))
+        .into_iter()
+        .next()
+        .unwrap()
+    };
+    if let Ok(probes) = std::env::var("VICTORY_DIFF_PROBES") {
+        let original = std::fs::read(a.trim()).unwrap_or_else(|e| panic!("{a}: {e}"));
+        let find = |pat: &[u8]| original.windows(pat.len()).position(|w| w == pat).expect("the store sequence");
+        let load = find(&[0x05, 0x04, 0x0C, 0xF4, 0x20, 0x00, 0x00, 0xFA]);
+        let store = find(&[0x10, 0x1F, 0x20, 0xF0]);
+        // The code starts where the first instruction does: the FSPX
+        // payload's kind-6 entry (container offset 0x2c + its offset).
+        let entries = u32::from_le_bytes(original[0x34..0x38].try_into().unwrap()) as usize;
+        let code_at = (0..entries)
+            .map(|i| 0x3c + 16 * i)
+            .find(|&e| u32::from_le_bytes(original[e..e + 4].try_into().unwrap()) == 6)
+            .map(|e| 0x2c + u32::from_le_bytes(original[e + 4..e + 8].try_into().unwrap()) as usize)
+            .expect("the code entry");
+        for probe in probes.split(',') {
+            let (offset, vgpr) = probe.trim().split_once(':').expect("offset:vgpr");
+            let offset = usize::from_str_radix(offset.trim_start_matches("0x"), 16).expect("a hex offset");
+            let vgpr: u8 = vgpr.parse().expect("a vgpr number");
+            let mut patched = original.clone();
+            let at = code_at + offset;
+            let jump = ((load - at) as i32 - 4) / 4;
+            patched[at..at + 4].copy_from_slice(&(0xBF82_0000u32 | (jump as u32 & 0xFFFF)).to_le_bytes());
+            patched[store + 5] = vgpr;
+            let table = run(&patched, &format!("probe {offset:#x}"));
+            let distinct = table.chunks(4).map(|t| [t[0], t[1], t[2], t[3]]).collect::<std::collections::HashSet<_>>().len();
+            let texel = |x: usize, y: usize, z: usize| {
+                let t = &table[4 * (x + side as usize * (y + side as usize * z))..];
+                format!("[{} {} {} {}]", f(t[0]), f(t[1]), f(t[2]), f(t[3]))
+            };
+            eprintln!(
+                "probe {offset:#06x} v[{vgpr}:{}]: {distinct} distinct; (0,0,0) {} (1,0,0) {} (0,1,0) {} (0,0,1) {}",
+                vgpr + 3,
+                texel(0, 0, 0),
+                texel(1, 0, 0),
+                texel(0, 1, 0),
+                texel(0, 0, 1)
+            );
+        }
+        return;
+    }
+    let mut outputs = Vec::new();
+    for path in [a, b] {
+        let container = std::fs::read(path.trim()).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let shader = translate(&container).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let (root, pso) = host.compute_pipeline(&shader).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let mut data = vec![0u32; (shader.user_data_dwords() as usize).max(1)];
+        for u in &shader.user_data {
+            data[u.index as usize] = match (u.root, u.slot) {
+                // The table at the start of the view heap.
+                (RootType::Table, 1) => 0,
+                // The host's own words (a view's title address): none here.
+                (RootType::Other(_), _) => 0,
+                other => panic!("{path}: unexpected user data {other:?}"),
+            };
+        }
+        let out = host
+            .dispatch(
+                &root,
+                &pso,
+                &Dispatch {
+                    roots: vec![(0, Root::Constants(data))],
+                    views: &views,
+                    samplers: &samplers,
+                    groups: [side / 16, side / 16, side],
+                },
+            )
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        let table = out.into_iter().next().unwrap();
+        let texels = table.chunks(4).count();
+        let distinct = table.chunks(4).map(|t| [t[0], t[1], t[2]]).collect::<std::collections::HashSet<_>>().len();
+        let f = |x: u32| f32::from_bits(x);
+        eprintln!(
+            "{path}: {texels} texels, {distinct} distinct colours; first {} {} {}, middle {} {} {}, last {} {} {}",
+            f(table[0]), f(table[1]), f(table[2]),
+            f(table[table.len() / 2]), f(table[table.len() / 2 + 1]), f(table[table.len() / 2 + 2]),
+            f(table[table.len() - 4]), f(table[table.len() - 3]), f(table[table.len() - 2]),
+        );
+        outputs.push(table);
+    }
+    let [ours, theirs] = [&outputs[0], &outputs[1]];
+    assert_eq!(ours.len(), theirs.len());
+    let differing: Vec<usize> = (0..ours.len()).filter(|&i| !close(ours[i], theirs[i])).collect();
+    eprintln!("{} of {} words differ", differing.len(), ours.len());
+    for &i in differing.iter().take(12) {
+        let (texel, channel) = (i / 4, i % 4);
+        let (x, y, z) = (texel as u32 % side, texel as u32 / side % side, texel as u32 / side / side);
+        eprintln!(
+            "  texel ({x}, {y}, {z}) channel {channel}: {} vs {}",
+            f32::from_bits(ours[i]),
+            f32::from_bits(theirs[i])
+        );
+    }
+    assert!(differing.is_empty(), "{} words differ", differing.len());
+}

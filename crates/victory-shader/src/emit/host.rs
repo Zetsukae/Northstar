@@ -1112,6 +1112,9 @@ pub enum View<'a> {
     RawUav(u32),
     /// An RGBA32F texture UAV (width, height), zeroed.
     TextureUav(u32, u32),
+    /// An RGBA32F 3D texture UAV (width, height, depth), zeroed; read back
+    /// slice by slice.
+    Texture3dUav(u32, u32, u32),
     /// An R32_UINT texture UAV (width, height), zeroed (atomics).
     UintTextureUav(u32, u32),
     /// A typed RGBA16F buffer UAV of this many elements, zeroed.
@@ -1214,9 +1217,10 @@ impl Host {
                 Flags: flags,
                 ..Default::default()
             };
-            // Texel words: 4 for RGBA32F, 1 for R32_UINT.
-            let footprint_as =
-                |r: &ID3D12Resource, w: u32, h: u32, words: u32| D3D12_TEXTURE_COPY_LOCATION {
+            // Texel words: 4 for RGBA32F, 1 for R32_UINT. A 3D texture's
+            // slices follow one another, each `h` rows.
+            let footprint_as = |r: &ID3D12Resource, w: u32, h: u32, d: u32, words: u32| {
+                D3D12_TEXTURE_COPY_LOCATION {
                     pResource: std::mem::transmute_copy(r),
                     Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
                     Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
@@ -1230,13 +1234,14 @@ impl Host {
                                 },
                                 Width: w,
                                 Height: h,
-                                Depth: 1,
+                                Depth: d,
                                 RowPitch: (w * 4 * words).next_multiple_of(256),
                             },
                         },
                     },
-                };
-            let footprint = |r: &ID3D12Resource, w: u32, h: u32| footprint_as(r, w, h, 4);
+                }
+            };
+            let footprint = |r: &ID3D12Resource, w: u32, h: u32| footprint_as(r, w, h, 1, 4);
             let subresource = |r: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
                 pResource: std::mem::transmute_copy(r),
                 Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
@@ -1275,8 +1280,10 @@ impl Host {
             let sampler_size =
                 dev.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER) as usize;
             let mut keep = Vec::new();
-            // UAVs: (resource, dwords or texture size, readback buffer).
-            let mut uavs = Vec::new();
+            // UAVs: (resource, texture size (width, height, depth) if one,
+            // dwords or texel words, readback buffer).
+            let mut uavs: Vec<(ID3D12Resource, Option<(u32, u32, u32)>, u32, ID3D12Resource)> =
+                Vec::new();
             for (i, v) in d.views.iter().enumerate() {
                 let mut at = views.GetCPUDescriptorHandleForHeapStart();
                 at.ptr += i * view_size;
@@ -1404,7 +1411,25 @@ impl Host {
                             &buffer(u64::from(pitch * h), D3D12_RESOURCE_FLAG_NONE),
                             D3D12_RESOURCE_STATE_COPY_DEST,
                         )?;
-                        uavs.push((t, Some((w, h)), 4, rb));
+                        uavs.push((t, Some((w, h, 1)), 4, rb));
+                    }
+                    View::Texture3dUav(w, h, d) => {
+                        let mut desc = texture(w, h, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+                        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+                        desc.DepthOrArraySize = d as u16;
+                        let t = make(
+                            D3D12_HEAP_TYPE_DEFAULT,
+                            &desc,
+                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        )?;
+                        dev.CreateUnorderedAccessView(&t, None, None, at);
+                        let pitch = (w * 16).next_multiple_of(256);
+                        let rb = make(
+                            D3D12_HEAP_TYPE_READBACK,
+                            &buffer(u64::from(pitch * h * d), D3D12_RESOURCE_FLAG_NONE),
+                            D3D12_RESOURCE_STATE_COPY_DEST,
+                        )?;
+                        uavs.push((t, Some((w, h, d)), 4, rb));
                     }
                     View::UintTextureUav(w, h) => {
                         let t = make(
@@ -1424,7 +1449,7 @@ impl Host {
                             &buffer(u64::from(pitch * h), D3D12_RESOURCE_FLAG_NONE),
                             D3D12_RESOURCE_STATE_COPY_DEST,
                         )?;
-                        uavs.push((t, Some((w, h)), 1, rb));
+                        uavs.push((t, Some((w, h, 1)), 1, rb));
                     }
                     View::Cbv(data) => {
                         let b = upload(data)?;
@@ -1530,8 +1555,8 @@ impl Host {
                     D3D12_RESOURCE_STATE_COPY_SOURCE,
                 )]);
                 match size {
-                    Some((w, h)) => list.CopyTextureRegion(
-                        &footprint_as(rb, *w, *h, *n),
+                    Some((w, h, d)) => list.CopyTextureRegion(
+                        &footprint_as(rb, *w, *h, *d, *n),
                         0,
                         0,
                         0,
@@ -1556,10 +1581,10 @@ impl Host {
                 let mut p = std::ptr::null_mut();
                 rb.Map(0, None, Some(&mut p)).map_err(err)?;
                 let words = match size {
-                    Some((w, h)) => {
+                    Some((w, h, d)) => {
                         let words = *n as usize;
                         let pitch = (*w as usize * 4 * words).next_multiple_of(256);
-                        (0..*h as usize)
+                        (0..(*h * *d) as usize)
                             .flat_map(|y| {
                                 std::slice::from_raw_parts(
                                     p.cast::<u8>().add(y * pitch).cast::<u32>(),
