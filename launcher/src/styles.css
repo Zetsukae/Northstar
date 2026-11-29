@@ -717,21 +717,11 @@ button {
   font-family: var(--menu-font);
 }
 
-.settings-title {
-  margin: 0;
-  font-size: clamp(30px, 3vw, 40px);
-  font-stretch: 75%;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  line-height: 1;
-  text-transform: uppercase;
-}
-
 .settings-tabs {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 16px;
+  margin-top: 6px;
 }
 
 .settings-tab-row {
@@ -974,3 +964,26 @@ button {
   }
 }
 
+
+/* Changing page (Games, Mods, Settings): the new one fades and rises in. */
+[data-page]:not([hidden]) {
+  animation: page-in 260ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-page]:not([hidden]) {
+    animation-duration: 1ms;
+  }
+}
