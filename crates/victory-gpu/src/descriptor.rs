@@ -1095,7 +1095,8 @@ impl View {
 /// So the entries that are views of buffer memory without a resource object
 /// ([`View::is_value`]) are freed like a released resource's once no slot
 /// they were written to holds them and nothing looked them up for
-/// [`IDLE_SECS`] (`VICTORY_VIEW_SWEEP=0`: kept, as before).
+/// [`IDLE_SECS`], with `VICTORY_VIEW_SWEEP=1` ([`sweeps`] says why it is
+/// not the default).
 // shortcut: a copy the title made of such a descriptor as bytes, left
 // unused that long after the slot it was written to moved on, then reads as
 // no view.
@@ -1144,10 +1145,19 @@ pub(crate) const VIEW_TAG: u32 = u32::from_le_bytes(*b"vVIE");
 /// Seconds a value view no slot holds is kept after its last use.
 const IDLE_SECS: u32 = 30;
 
-/// Whether value views are freed once idle ([`Views`]).
+/// Whether value views are freed once idle ([`Views`]): only with
+/// `VICTORY_VIEW_SWEEP=1`. The count of the slots that hold an entry knows
+/// the writes that come through our calls alone, and the title also writes
+/// records into its heap as bytes (millions in a quarter of an hour, by the
+/// renderer port's count): a slot written so releases an entry it never
+/// held, and one filled so holds an entry uncounted. An entry freed while a
+/// slot shows it reads as no view. On by default for an afternoon
+/// (2026-11-29); trees came and went in a loop then, which may be this
+/// (not shown). The ground drawn black in tiles by the water is not: it is
+/// there with this off.
 fn sweeps() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_VIEW_SWEEP").is_none_or(|v| v != "0"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_VIEW_SWEEP").is_some_and(|v| v == "1"))
 }
 
 /// A coarse clock for the entries' use times: seconds since the first value
