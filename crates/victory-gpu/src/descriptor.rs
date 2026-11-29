@@ -1086,6 +1086,19 @@ impl View {
 /// without the address: as many as the title has kinds of textures and
 /// buffers, however often it moves them).
 /// `VICTORY_VIEW_INLINE=0`: every view is an entry, as before.
+///
+/// The shapes fill up all the same: a placed buffer's shape holds its size
+/// and the view's first element and count, and the title's per-frame rings
+/// make new ones without end (4,194,304 shapes, the most there can be,
+/// after an hour of play, 2026-11-29). From then on every such view was an
+/// entry kept for the run: 6,518,709 entries and 3.5 GB when the run ended.
+/// So the entries that are views of buffer memory without a resource object
+/// ([`View::is_value`]) are freed like a released resource's once no slot
+/// they were written to holds them and nothing looked them up for
+/// [`IDLE_SECS`] (`VICTORY_VIEW_SWEEP=0`: kept, as before).
+// shortcut: a copy the title made of such a descriptor as bytes, left
+// unused that long after the slot it was written to moved on, then reads as
+// no view.
 struct Views {
     /// Each entry's view and generation.
     list: Vec<(View, u32)>,
@@ -1093,6 +1106,17 @@ struct Views {
     /// Entries naming each resource.
     by_resource: std::collections::BTreeMap<usize, Vec<u32>>,
     free: Vec<u32>,
+    /// Per entry: when it was last made or looked up ([`now`]).
+    used: Vec<std::sync::atomic::AtomicU32>,
+    /// Per entry: the slots written with it that hold it still (value
+    /// views only), and whether it waits in `unheld`.
+    holders: Vec<(u32, bool)>,
+    /// Value entries no slot holds: freed once idle.
+    unheld: Vec<u32>,
+    /// When `unheld` was last looked through.
+    swept: u32,
+    /// Value entries freed so far (for the memory line).
+    swept_away: u64,
     /// The shapes of views of placed memory, and where each is.
     shapes: Vec<Shape>,
     shape_index: std::collections::BTreeMap<Shape, u32>,
@@ -1107,10 +1131,40 @@ static VIEWS: std::sync::RwLock<Views> = std::sync::RwLock::new(Views {
     index: std::collections::BTreeMap::new(),
     by_resource: std::collections::BTreeMap::new(),
     free: Vec::new(),
+    used: Vec::new(),
+    holders: Vec::new(),
+    unheld: Vec::new(),
+    swept: 0,
+    swept_away: 0,
     shapes: Vec::new(),
     shape_index: std::collections::BTreeMap::new(),
 });
 pub(crate) const VIEW_TAG: u32 = u32::from_le_bytes(*b"vVIE");
+
+/// Seconds a value view no slot holds is kept after its last use.
+const IDLE_SECS: u32 = 30;
+
+/// Whether value views are freed once idle ([`Views`]).
+fn sweeps() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_VIEW_SWEEP").is_none_or(|v| v != "0"))
+}
+
+/// A coarse clock for the entries' use times: seconds since the first value
+/// view, advanced as those are written, read by lookups without a call into
+/// the system.
+static CLOCK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn now() -> u32 {
+    CLOCK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn tick() -> u32 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let t = START.get_or_init(std::time::Instant::now).elapsed().as_secs() as u32;
+    CLOCK.store(t, std::sync::atomic::Ordering::Relaxed);
+    t
+}
 
 /// A record is the tag and two words, `i` and `generation` (the host keeps
 /// them as one 64-bit key per slot). The top two bits of `generation` say
@@ -1202,6 +1256,67 @@ fn placed_words(shape: u32, address: u64) -> [u32; 2] {
 }
 
 impl Views {
+    /// Entry `i` was used now.
+    fn touch(&self, i: u32) {
+        if let Some(used) = self.used.get(i as usize) {
+            used.store(now(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Whether entry `i` at `generation` is a value view's.
+    fn is_value_entry(&self, i: u32, generation: u32) -> bool {
+        self.list
+            .get(i as usize)
+            .is_some_and(|(view, current)| *current == generation && view.is_value())
+    }
+
+    /// A slot was written with value entry `i`.
+    fn hold(&mut self, i: u32) {
+        if let Some(h) = self.holders.get_mut(i as usize) {
+            h.0 += 1;
+        }
+    }
+
+    /// A slot no longer holds value entry `i`.
+    fn release(&mut self, i: u32) {
+        let Some(h) = self.holders.get_mut(i as usize) else {
+            return;
+        };
+        h.0 = h.0.saturating_sub(1);
+        if h.0 == 0 && !h.1 {
+            h.1 = true;
+            self.unheld.push(i);
+        }
+    }
+
+    /// Frees the value entries no slot holds that were not used for
+    /// [`IDLE_SECS`].
+    fn sweep(&mut self, now: u32) {
+        let mut keep = Vec::new();
+        for i in std::mem::take(&mut self.unheld) {
+            let at = i as usize;
+            if self.holders[at].0 > 0 {
+                self.holders[at].1 = false;
+                continue;
+            }
+            let used = self.used[at].load(std::sync::atomic::Ordering::Relaxed);
+            if now.saturating_sub(used) < IDLE_SECS {
+                keep.push(i);
+                continue;
+            }
+            self.holders[at].1 = false;
+            let (view, generation) = self.list[at].clone();
+            if self.index.get(&view) != Some(&i) || !view.is_value() {
+                continue;
+            }
+            self.index.remove(&view);
+            self.list[at].1 = ((generation + 1) & GENERATIONS).max(1);
+            self.free.push(i);
+            self.swept_away += 1;
+        }
+        self.unheld = keep;
+    }
+
     /// The number of `shape`, a new one if it is not there yet; `None` when
     /// the shapes are full (the view is then a table entry).
     fn shape(&mut self, shape: Shape) -> Option<u32> {
@@ -1232,6 +1347,7 @@ impl Views {
     /// The record words of `view` as a table entry, if it has one.
     fn entry_of(&self, view: &View) -> Option<[u32; 2]> {
         let &i = self.index.get(view)?;
+        self.touch(i);
         Some([i, self.list[i as usize].1])
     }
 
@@ -1244,13 +1360,17 @@ impl Views {
                 let i = match self.free.pop() {
                     Some(i) => {
                         self.list[i as usize].0 = view.clone();
+                        self.holders[i as usize] = (0, false);
                         i
                     }
                     None => {
                         self.list.push((view.clone(), 1));
+                        self.used.push(std::sync::atomic::AtomicU32::new(0));
+                        self.holders.push((0, false));
                         self.list.len() as u32 - 1
                     }
                 };
+                self.touch(i);
                 for r in view.resources().into_iter().filter(|&r| r != 0) {
                     self.by_resource.entry(r).or_default().push(i);
                 }
@@ -1342,6 +1462,12 @@ pub(crate) fn views_kept() -> [u64; 8] {
 }
 
 impl View {
+    /// A view of buffer memory without a resource object: a value the title
+    /// makes anew at will, freed when idle ([`Views`]).
+    fn is_value(&self) -> bool {
+        matches!(self, View::Constant(..)) || matches!(self, View::Placed(_, resource, _) if resource[0] == 1)
+    }
+
     /// The resource objects the view names.
     fn resources(&self) -> [usize; 2] {
         match *self {
@@ -1459,11 +1585,51 @@ fn record(handle: u64, view: View) {
     if handle == 0 {
         return;
     }
+    let value = sweeps() && view.is_value();
     let [i, generation] = words_for(view);
+    if sweeps() {
+        held(handle, value.then_some([i, generation]));
+    }
     // SAFETY: the handle is a descriptor slot, at least 16 bytes.
     unsafe { (handle as *mut [u32; 3]).write_unaligned([VIEW_TAG, i, generation]) };
     #[cfg(windows)]
     mirror(handle);
+}
+
+/// The slot at `handle` is about to be written with the record words
+/// `new` if those name a value view (else with something that is none):
+/// the value entry the slot held is let go, the new one held, and idle ones
+/// are freed now and then ([`Views`]). Nearly every write is of a view
+/// named whole over another such record, which takes no lock here.
+fn held(handle: u64, new: Option<[u32; 2]>) {
+    // (A table entry's generation has no kind bits.)
+    let entry = |words: [u32; 2]| (words[1] >> KIND_SHIFT == 0).then_some(words);
+    // SAFETY: the handle is a descriptor slot, at least 16 bytes.
+    let [tag, i, generation] = unsafe { (handle as *const [u32; 3]).read_unaligned() };
+    let old = (tag == VIEW_TAG)
+        .then(|| entry([i, generation]))
+        .flatten()
+        .filter(|&[i, generation]| views_read().is_value_entry(i, generation));
+    let new = new.and_then(entry);
+    if old.is_none() && new.is_none() || old == new {
+        return;
+    }
+    let now = tick();
+    let mut views = views_write();
+    if let Some([i, generation]) = new
+        && views.is_value_entry(i, generation)
+    {
+        views.hold(i);
+    }
+    if let Some([i, generation]) = old
+        && views.is_value_entry(i, generation)
+    {
+        views.release(i);
+    }
+    if now >= views.swept + 5 {
+        views.swept = now;
+        views.sweep(now);
+    }
 }
 
 /// The title released `resource`: the views naming it go stale.
@@ -1500,7 +1666,10 @@ fn view_at(i: u32, generation: u32) -> Option<View> {
         0 => {
             let views = views_read();
             let (view, current) = views.list.get(i as usize)?;
-            (*current == generation).then(|| view.clone())
+            (*current == generation).then(|| {
+                views.touch(i);
+                view.clone()
+            })
         }
         CONSTANT => Some(constant_of(i, generation)),
         PLACED => views_read().placed_of(i, generation),
@@ -1798,6 +1967,61 @@ static FUNCTIONS: Table<24> = {
 
 #[cfg(test)]
 mod tests {
+    /// A value view's entry is freed once no slot holds it and it sat
+    /// unused for `IDLE_SECS`; held, or used since, it stays, and a freed
+    /// entry's old record words name nothing.
+    #[test]
+    fn value_entries_no_slot_holds_are_freed_when_idle() {
+        let mut views = super::Views {
+            list: Vec::new(),
+            index: Default::default(),
+            by_resource: Default::default(),
+            free: Vec::new(),
+            used: Vec::new(),
+            holders: Vec::new(),
+            unheld: Vec::new(),
+            swept: 0,
+            swept_away: 0,
+            shapes: Vec::new(),
+            shape_index: Default::default(),
+        };
+        let buffer = |address: u32| {
+            let mut resource = [0u32; 14];
+            resource[0] = 1;
+            let mut desc = [0u32; 16];
+            desc[10] = address;
+            super::View::Placed(false, resource, desc)
+        };
+        let [held, generation] = views.entry(buffer(0x1000));
+        let [idle, _] = views.entry(buffer(0x2000));
+        let [texture, _] = views.entry(super::View::Placed(false, [3; 14], [0; 16]));
+        assert!(views.is_value_entry(held, generation) && !views.is_value_entry(texture, 1));
+        for i in [held, idle] {
+            views.hold(i);
+        }
+        views.release(idle);
+        views.release(texture);
+        // Not idle long enough yet.
+        views.sweep(super::IDLE_SECS - 1);
+        assert_eq!(views.free, []);
+        views.sweep(super::IDLE_SECS);
+        // The held one and the one that is no value stay.
+        assert_eq!(views.free, [idle]);
+        assert!(views.index.contains_key(&buffer(0x1000)) && !views.index.contains_key(&buffer(0x2000)));
+        assert_ne!(views.list[idle as usize].1, 1, "the old record words went stale");
+        // Let go and used again in time, it stays; then it goes.
+        views.release(held);
+        views.used[held as usize].store(super::IDLE_SECS, std::sync::atomic::Ordering::Relaxed);
+        views.sweep(super::IDLE_SECS + 5);
+        assert_eq!(views.free, [idle]);
+        views.sweep(2 * super::IDLE_SECS);
+        assert_eq!(views.free, [idle, held]);
+        assert_eq!(views.swept_away, 2);
+        // A freed entry is taken again, with nothing holding it.
+        let [again, _] = views.entry(buffer(0x3000));
+        assert_eq!((again, views.holders[again as usize]), (held, (0, false)));
+    }
+
     use super::*;
     use crate::object::{S_OK, slot};
 
