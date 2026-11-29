@@ -368,6 +368,10 @@ button {
   gap: clamp(20px, 3.6vw, 48px);
 }
 
+.nav-item[hidden] {
+  display: none;
+}
+
 .nav-item {
   position: relative;
   padding: 0;

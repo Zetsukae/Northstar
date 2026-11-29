@@ -93,6 +93,15 @@ function setState(nextState: LauncherState, detail?: string): void {
   document.querySelector(".game-page")?.classList.toggle("no-game", !hasPath);
   libraryGame.hidden = !hasPath;
   libraryEmpty.hidden = hasPath;
+  // The game's settings only once there is a game; on their page when the
+  // path goes, back to the games page.
+  const settingsItem = document.querySelector<HTMLButtonElement>('.nav-item[data-view="settings"]');
+  if (settingsItem) {
+    settingsItem.hidden = !hasPath;
+    if (!hasPath && settingsItem.classList.contains("is-active")) {
+      showView("games");
+    }
+  }
   pathButton.hidden = hasPath && nextState !== "checking";
   pathButton.disabled = nextState === "checking";
   pathLabel.textContent = nextState === "checking" ? "CHECKING" : "SET GAME PATH";
@@ -354,10 +363,11 @@ window.setInterval(() => {
 }, 1000);
 
 // The views the top navigation switches between.
-const navItems = Array.from(document.querySelectorAll<HTMLButtonElement>(".nav-item"));
-const pages = Array.from(document.querySelectorAll<HTMLElement>("[data-page]"));
-
+// (Looked up at each call: `setState` may switch views before this part
+// of the script has run.)
 function showView(view: string): void {
+  const navItems = Array.from(document.querySelectorAll<HTMLButtonElement>(".nav-item"));
+  const pages = Array.from(document.querySelectorAll<HTMLElement>("[data-page]"));
   for (const item of navItems) {
     const active = item.dataset.view === view;
     item.classList.toggle("is-active", active);
@@ -372,7 +382,7 @@ function showView(view: string): void {
   }
 }
 
-for (const item of navItems) {
+for (const item of document.querySelectorAll<HTMLButtonElement>(".nav-item")) {
   item.addEventListener("click", () => showView(item.dataset.view ?? "games"));
 }
 libraryGame.addEventListener("click", () => showView("games"));
