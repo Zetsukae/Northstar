@@ -12379,6 +12379,10 @@ impl<'a> Lower<'a> {
             // the join took as 0, so every lane's curve read 0 and the
             // title's picture went one grey (the FSPX form of e4fa337a
             // through device method 0x218, 2026-11-28).
+            // `VICTORY_CODE_TABLE_LOADS=0`: refused as before, to compare.
+            if std::env::var_os("VICTORY_CODE_TABLE_LOADS").is_some_and(|v| v == "0") {
+                return Err("a descriptor built around a table in the code");
+            }
             if store || atomic.is_some() || typed || format.is_some() || narrow.is_some() {
                 return Err("a code table accessed other than by loading dwords");
             }

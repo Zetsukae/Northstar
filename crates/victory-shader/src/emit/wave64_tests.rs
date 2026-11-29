@@ -1374,3 +1374,56 @@ fn both_host_waves_observe_the_lds_flag_after_the_join() {
     }
     eprintln!("all 14 flag dispatches passed on a 32-lane hardware adapter");
 }
+
+/// What a typed buffer store of integer bit patterns leaves in views of integer formats:
+/// the title's ray lists hold -1 for "no entry" and small indices, stored with
+/// `buffer_store_format_xyzw`. Printed, not asserted: the store goes through a float handle,
+/// and what the host's driver makes of integer views there is what this shows.
+#[test]
+fn typed_stores_of_integer_bits_into_integer_views() {
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    let native = native_of(
+        &[
+            0x7E02_02C1, // v_mov_b32 v1, -1
+            0x7E04_0300, // v_mov_b32 v2, v0
+            0x7E06_0281, // v_mov_b32 v3, 1
+            0x7E08_02F2, // v_mov_b32 v4, 1.0
+            0xE01C_2000,
+            0x8002_0100, // buffer_store_format_xyzw v[1:4], v0, s[8:11], 0 idxen
+        ],
+        false,
+        32,
+    );
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir");
+    let shader = lowered_on(&native, &p, &HashSet::new(), 32).expect("lowers");
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 hardware device; not run");
+        return;
+    };
+    let (root, pso) = host.compute_pipeline(&shader).expect("a pipeline");
+    for (name, format, dwords) in [
+        ("R32G32B32A32_UINT", DXGI_FORMAT_R32G32B32A32_UINT, 4),
+        ("R32G32B32A32_SINT", DXGI_FORMAT_R32G32B32A32_SINT, 4),
+        ("R32G32B32A32_FLOAT", DXGI_FORMAT_R32G32B32A32_FLOAT, 4),
+        ("R32_UINT", DXGI_FORMAT_R32_UINT, 1),
+        ("R32G32_UINT", DXGI_FORMAT_R32G32_UINT, 2),
+        ("R16G16B16A16_UINT", DXGI_FORMAT_R16G16B16A16_UINT, 2),
+    ] {
+        let ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+        let out = host
+            .dispatch(
+                &root,
+                &pso,
+                &Dispatch {
+                    roots: vec![(0, Root::Constants(ud))],
+                    views: &[View::FormatUav(format, dwords, 32)],
+                    samplers: &[],
+                    groups: [1, 1, 1],
+                },
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let d = dwords as usize;
+        eprintln!("{name}: element 0 {:x?}, element 5 {:x?}", &out[0][..d], &out[0][5 * d..6 * d]);
+    }
+}
