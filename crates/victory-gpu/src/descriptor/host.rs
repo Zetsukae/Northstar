@@ -124,6 +124,10 @@ impl Made {
     }
 }
 
+/// Slots [`HostHeap::audit`] found differing from the title's record and
+/// made again, since the start.
+pub(crate) static AUDIT_REMADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub(crate) struct HostHeap {
     pub(crate) buffer_sweep: Mutex<crate::draw::BufferSweep>,
     pub(crate) buffer_frame: std::sync::atomic::AtomicU64,
@@ -188,6 +192,8 @@ pub(crate) struct HostHeap {
     /// 45), under the lock all of them need. (A free run that lies across
     /// the place the search starts from is seen by neither.)
     too_long: std::sync::atomic::AtomicU32,
+    /// Where the next [`HostHeap::audit`] goes on from.
+    audited: std::sync::atomic::AtomicU32,
     /// View heaps: the bytes per element of the buffer view at each title
     /// slot, for shaders that pick a buffer by an index they compute
     /// (`victory_shader::emit::SLOT_STRIDES`): an upload buffer of
@@ -1753,6 +1759,7 @@ impl HostHeap {
             next: Mutex::new((0, vec![false; extra as usize])),
             free: std::sync::atomic::AtomicU32::new(extra),
             too_long: std::sync::atomic::AtomicU32::new(u32::MAX),
+            audited: std::sync::atomic::AtomicU32::new(0),
             strides,
             buffers: Slots::new(count as usize),
             changed: Slots::new(count as usize),
@@ -3256,6 +3263,56 @@ impl HostHeap {
     /// if it changed since, and returns the view recorded there. Buffer
     /// views are made only for draws (`for_draw`), which also copy their
     /// data: a host copy of a buffer is made on first use.
+    /// The next `slots` of the heap, in turn, made again from the title's
+    /// records where they differ from what was made (as [`HostHeap::mirror`]
+    /// does for a slot a draw reads through a table): a record the title
+    /// wrote with nothing to tell of it is found within a few seconds.
+    /// Slots that shaders pick by an index they read from a buffer are
+    /// never asked for by a table: two of the terrain's lookup tables
+    /// (16x4 and 16x12 half-float textures) stayed null on the host for a
+    /// whole session, every draw of the ground read zeros, and the ground
+    /// by the water came out black (2026-11-29, in-game capture).
+    /// Returns how many slots were made again.
+    pub(crate) fn audit(&self, heap: &super::Heap, slots: u32) -> u32 {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.count == 0 {
+            return 0;
+        }
+        let start = self.audited.fetch_add(slots, Relaxed) % self.count;
+        let mut remade = 0;
+        for k in 0..slots.min(self.count) {
+            let index = (start + k) % self.count;
+            let Some(handle) = heap.handle(index) else { continue };
+            // SAFETY: the handle is a descriptor slot in title memory.
+            let [tag, i, generation] = unsafe { (handle as *const [u32; 3]).read_unaligned() };
+            if tag != VIEW_TAG {
+                continue;
+            }
+            // Only slots never made at all, and only views of textures the
+            // title placed itself: buffer views are made when something
+            // reads them, on purpose (made all, they were millions of slots
+            // and host copies).
+            if self.made.get(index).unwrap_or(0) != 0 {
+                continue;
+            }
+            let Some(View::Placed(false, resource, _)) = view_at(i, generation) else { continue };
+            if resource[0] == 1 {
+                continue;
+            }
+            if self.mirror(index, handle, false).is_some() {
+                remade += 1;
+            }
+        }
+        if remade > 0 {
+            let before = AUDIT_REMADE.fetch_add(u64::from(remade), Relaxed);
+            let after = before + u64::from(remade);
+            if before.leading_zeros() != after.leading_zeros() {
+                tracing::info!(remade = after, "heap audit: slots whose record the host had not made, made since the start");
+            }
+        }
+        remade
+    }
+
     pub(crate) fn mirror(&self, index: u32, handle: u64, for_draw: bool) -> Option<View> {
         if index >= self.count {
             // Diagnostic (NVIDIA heap cap): the highest title slot past the

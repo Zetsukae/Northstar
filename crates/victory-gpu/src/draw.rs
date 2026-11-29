@@ -198,6 +198,16 @@ fn bake_exact() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_BAKE_EXACT").is_none_or(|v| v != "0"))
 }
 
+/// Slots of the view heap checked against the title's records each frame
+/// (`VICTORY_HEAP_AUDIT`, 8192; 0: none): the whole heap of a million
+/// slots in some two hundred frames.
+fn audit_slots() -> u32 {
+    static SLOTS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SLOTS.get_or_init(|| {
+        std::env::var("VICTORY_HEAP_AUDIT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8192)
+    })
+}
+
 /// Whether a texture found changed with nothing to tell of it is looked at
 /// again in the next frame (`VICTORY_RECHECK_SOON=0`: after four, as
 /// before).
@@ -2116,6 +2126,19 @@ impl State {
         let first = FRAME.swap(frame, Ordering::Relaxed) != frame;
         if first {
             BAKED_MS.store(0, Ordering::Relaxed);
+            // Once a frame: a slice of the view heap checked against the
+            // title's records (`HostHeap::audit`).
+            if audit_slots() > 0
+                && let Some(heap) = self
+                    .heaps
+                    .iter()
+                    .filter(|&&h| h != 0)
+                    .map(|&h| crate::descriptor::heap(h as This))
+                    .find(|h| !h.samplers())
+                && let Some(host) = heap.host()
+            {
+                host.audit(heap, audit_slots());
+            }
         }
         let left = bake_ms.saturating_sub(BAKED_MS.load(Ordering::Relaxed));
         let budget = if bake && left > 0 {
