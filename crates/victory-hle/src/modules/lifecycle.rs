@@ -159,6 +159,66 @@ mod start_hidden {
     }
 }
 
+/// The title's window over the whole screen, without a frame, and back:
+/// F11 in the window changes it, and `VICTORY_FULLSCREEN=1` starts so.
+// shortcut: the primary screen, wherever the window is.
+mod full_screen {
+    use std::sync::Mutex;
+
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+    /// The window that fills the screen, with the style and place it had.
+    static FILLED: Mutex<Option<(usize, isize, RECT)>> = Mutex::new(None);
+
+    /// Whether the title's first window starts over the whole screen.
+    pub(super) fn at_start() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("VICTORY_FULLSCREEN").is_some_and(|v| v == "1"))
+    }
+
+    /// Fills the screen with `window`, or gives it its frame and place back.
+    /// (Its being seen or not stays as it is.)
+    pub(super) fn toggle(window: HWND) {
+        let mut filled = FILLED.lock().unwrap_or_else(|e| e.into_inner());
+        // SAFETY: the title's own window, on its own thread.
+        unsafe {
+            let seen = wm::GetWindowLongPtrW(window, wm::GWL_STYLE) & wm::WS_VISIBLE as isize;
+            match filled.take() {
+                Some((was, style, place)) if was == window as usize => {
+                    wm::SetWindowLongPtrW(window, wm::GWL_STYLE, style & !(wm::WS_VISIBLE as isize) | seen);
+                    wm::SetWindowPos(
+                        window,
+                        std::ptr::null_mut(),
+                        place.left,
+                        place.top,
+                        place.right - place.left,
+                        place.bottom - place.top,
+                        wm::SWP_FRAMECHANGED | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE,
+                    );
+                }
+                _ => {
+                    let style = wm::GetWindowLongPtrW(window, wm::GWL_STYLE);
+                    let mut place = RECT::default();
+                    wm::GetWindowRect(window, &mut place);
+                    *filled = Some((window as usize, style, place));
+                    let frameless = style & !(wm::WS_OVERLAPPEDWINDOW as isize) | wm::WS_POPUP as isize;
+                    wm::SetWindowLongPtrW(window, wm::GWL_STYLE, frameless);
+                    wm::SetWindowPos(
+                        window,
+                        std::ptr::null_mut(),
+                        0,
+                        0,
+                        wm::GetSystemMetrics(wm::SM_CXSCREEN),
+                        wm::GetSystemMetrics(wm::SM_CYSCREEN),
+                        wm::SWP_FRAMECHANGED | wm::SWP_NOZORDER | wm::SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The title shows or hides a window: one kept out of sight while the title
 /// starts ([`start_hidden`]) stays so.
 pub extern "system" fn ShowWindow(hwnd: HWND, command: i32) -> i32 {
@@ -167,6 +227,20 @@ pub extern "system" fn ShowWindow(hwnd: HWND, command: i32) -> i32 {
     }
     // SAFETY: the title's own arguments, forwarded.
     unsafe { wm::ShowWindow(hwnd, command) }
+}
+
+/// The title's first top-level window fills the screen where that is asked
+/// for ([`full_screen`]).
+fn fill_first(parent: HWND, style: u32, window: HWND) {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if !window.is_null()
+        && parent.is_null()
+        && style & wm::WS_CHILD == 0
+        && full_screen::at_start()
+        && !DONE.swap(true, Ordering::Relaxed)
+    {
+        full_screen::toggle(window);
+    }
 }
 
 /// The style a new window is made with, and whether it is kept out of sight
@@ -202,6 +276,7 @@ pub extern "system" fn CreateWindowExW(
     if kept {
         start_hidden::keep(hwnd);
     }
+    fill_first(parent, style, hwnd);
     hwnd
 }
 
@@ -232,6 +307,7 @@ pub extern "system" fn CreateWindowExA(
     if kept {
         start_hidden::keep(hwnd);
     }
+    fill_first(parent, style, hwnd);
     hwnd
 }
 
@@ -347,6 +423,15 @@ extern "system" fn window_proc(
     // the title aborts itself about half a minute later. A console has no window
     // menu. The mouse still opens it from the title bar.
     if message == wm::WM_SYSCOMMAND && wparam & 0xFFF0 == wm::SC_KEYMENU as usize {
+        return 0;
+    }
+    // F11 (not its repeats while held): the whole screen, and back. A
+    // console title has no such key.
+    const F11: usize = 0x7A;
+    if message == wm::WM_KEYDOWN && wparam == F11 {
+        if lparam & 1 << 30 == 0 {
+            full_screen::toggle(hwnd);
+        }
         return 0;
     }
     // SAFETY: the procedure `hook` stored, called the way the system would.
