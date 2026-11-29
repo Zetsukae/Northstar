@@ -67,6 +67,9 @@ pub(crate) struct Shader {
     /// Its part in the light probe (`crate::lightprobe`).
     #[cfg(windows)]
     pub(crate) probe: Option<crate::lightprobe::Role>,
+    /// The water's screen-space ray pre-pass ([`water_rays_off`]).
+    #[cfg(windows)]
+    pub(crate) water_rays: bool,
     #[cfg(windows)]
     translated: OnceLock<Option<Translated>>,
 }
@@ -121,6 +124,11 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
                 ambient: (stage == "compute").then(|| crate::ambient::role(bytes)).flatten(),
                 #[cfg(windows)]
                 probe: crate::lightprobe::on().then(|| crate::lightprobe::role(bytes)).flatten(),
+                #[cfg(windows)]
+                water_rays: stage == "compute" && {
+                    const NAME: &[u8] = b"CS_RayPrePass_Water_SSR";
+                    bytes.windows(NAME.len()).any(|w| w == NAME)
+                },
                 #[cfg(windows)]
                 translated: OnceLock::new(),
             })
@@ -319,6 +327,25 @@ pub(crate) fn builder_quarantined(this: This) -> bool {
 #[cfg(windows)]
 pub(crate) fn is_builder(this: This) -> bool {
     !this.is_null() && pipeline(this).builder
+}
+
+/// Whether the dispatches of pipeline `this` are left out as the water's
+/// screen-space ray pre-pass (`CS_RayPrePass_Water_SSR`): unless
+/// `VICTORY_WATER_RAYS=1`. With that pass run, animated bodies (the
+/// player, people, fish) tear and flicker whenever water is in view; with
+/// it left out, or with every store of it left out, they are whole
+/// (2026-11-29, bisected with `VICTORY_SKIP_PIPELINES` and
+/// `VICTORY_DROP_AT`). Any one group of its stores is enough to bring the
+/// tearing back, so the fault lies in what its rays set going, which is not
+/// found yet.
+// shortcut: the water loses its screen-space reflections.
+#[cfg(windows)]
+pub(crate) fn water_rays_off(this: This) -> bool {
+    static KEPT: OnceLock<bool> = OnceLock::new();
+    if this.is_null() || *KEPT.get_or_init(|| std::env::var_os("VICTORY_WATER_RAYS").is_some_and(|v| v == "1")) {
+        return false;
+    }
+    pipeline(this).shaders.iter().any(|s| s.water_rays)
 }
 
 /// A stage of the builder was dropped after all: none runs for the rest of
