@@ -779,7 +779,15 @@ pub(crate) extern "system" fn create_compute_fspx(
         return E_INVALIDARG;
     }
     let container = fspx_container(&entries);
-    if !fspx_wanted(&container) {
+    // The title has another form of each of these programs (an XDAT
+    // container, through device method 0x1f0) and uses it when this call
+    // fails: so a program the translator refuses is refused here, and the
+    // title keeps the one that runs. Answering S_OK for every program and
+    // translating at first bind dropped the dispatches of the 2,138 that do
+    // not translate (black screens, flickering black triangles: run logs of
+    // 2026-11-28, where the programs the bisection blamed never ran).
+    let translates = crate::shader_cache::host_shader(&container).is_ok();
+    if !translates || !fspx_wanted(&container) {
         #[cfg(feature = "diagnostics")]
         if let Some((_, code)) = entries.iter().find(|e| e.0 == 6) {
             fallback::note(true, blake3::hash(code).as_bytes()[..8].try_into().unwrap_or([0; 8]));
@@ -810,21 +818,42 @@ pub(crate) extern "system" fn create_compute_fspx(
 /// goes without these pipelines: with all 542 that translate made, the
 /// world stayed black after the first cinematic (2026-11-28).
 fn fspx_wanted(container: &[u8]) -> bool {
-    static WANTED: OnceLock<Option<(u32, u32)>> = OnceLock::new();
-    let wanted = *WANTED.get_or_init(|| {
+    static WANTED: OnceLock<Option<(Vec<u32>, u32)>> = OnceLock::new();
+    let wanted = WANTED.get_or_init(|| {
         if !std::env::var_os("VICTORY_FSPX").is_some_and(|v| v == "1") {
             return None;
         }
+        // `k/n`, or several shares `k1,k2,../n`.
         let part = std::env::var("VICTORY_FSPX_PART").ok().and_then(|p| {
-            let (k, n) = p.split_once('/')?;
-            let (k, n) = (k.trim().parse::<u32>().ok()?, n.trim().parse::<u32>().ok()?);
-            (n > 0 && k < n).then_some((k, n))
+            let (ks, n) = p.split_once('/')?;
+            let n = n.trim().parse::<u32>().ok().filter(|&n| n > 0)?;
+            let ks: Option<Vec<u32>> = ks.split(',').map(|k| k.trim().parse::<u32>().ok().filter(|&k| k < n)).collect();
+            Some((ks?, n))
         });
-        let part = part.unwrap_or((0, 1));
-        tracing::info!(part = format_args!("{}/{}", part.0, part.1), "compute pipelines of device method 0x218 made");
+        let part = part.unwrap_or((vec![0], 1));
+        tracing::info!(shares = format_args!("{:?}/{}", part.0, part.1), "compute pipelines of device method 0x218 made");
         Some(part)
     });
-    wanted.is_some_and(|(k, n)| u32::from(container[4]) % n == k)
+    let Some((ks, n)) = wanted.as_ref() else { return false };
+    // `VICTORY_FSPX_ONLY` / `VICTORY_FSPX_SKIP`: comma-separated hexadecimal
+    // starts of the containers' digests (as `VICTORY_FSPX_DUMP` names them),
+    // made alone / left out.
+    static LISTS: OnceLock<[Vec<String>; 2]> = OnceLock::new();
+    let [only, skip] = LISTS.get_or_init(|| {
+        ["VICTORY_FSPX_ONLY", "VICTORY_FSPX_SKIP"].map(|name| {
+            std::env::var(name)
+                .map(|v| v.split(',').map(|h| h.trim().to_ascii_lowercase()).filter(|h| !h.is_empty()).collect())
+                .unwrap_or_default()
+        })
+    });
+    let digest: String = container[4..12].iter().map(|b| format!("{b:02x}")).collect();
+    if skip.iter().any(|h| digest.starts_with(h.as_str())) {
+        return false;
+    }
+    if !only.is_empty() {
+        return only.iter().any(|h| digest.starts_with(h.as_str()));
+    }
+    ks.contains(&(u32::from(container[4]) % n))
 }
 
 /// A container whose only part is an `ACCC` part holding an `FSPX` payload
