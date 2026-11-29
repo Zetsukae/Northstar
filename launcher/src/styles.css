@@ -1022,3 +1022,12 @@ button {
     animation-delay: 0ms;
   }
 }
+
+/* No scroll bars anywhere: what scrolls still scrolls. */
+* {
+  scrollbar-width: none;
+}
+
+::-webkit-scrollbar {
+  display: none;
+}
