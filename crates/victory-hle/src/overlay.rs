@@ -34,6 +34,7 @@ pub fn menu_open() -> bool {
 
 const F1: u32 = 0x70;
 const F2: u32 = 0x71;
+const F9: u32 = 0x78;
 const ENTER: u32 = 0x0D;
 const ESC: u32 = 0x1B;
 const LEFT: u32 = 0x25;
@@ -69,6 +70,27 @@ fn line_text(line: Line) -> String {
 
 fn note(text: impl Into<String>) {
     *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = text.into();
+}
+
+/// A line shown for a few seconds over the game, menu or not.
+static FLASH: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+
+#[allow(dead_code)]
+fn flash(text: String) {
+    *FLASH.lock().unwrap_or_else(|e| e.into_inner()) = Some((text, std::time::Instant::now()));
+}
+
+/// The flashed line, while it is shown.
+fn flashed() -> Option<String> {
+    let mut flash = FLASH.lock().unwrap_or_else(|e| e.into_inner());
+    match flash.as_ref() {
+        Some((text, at)) if at.elapsed() < std::time::Duration::from_secs(4) => Some(text.clone()),
+        Some(_) => {
+            *flash = None;
+            None
+        }
+        None => None,
+    }
 }
 
 /// What `step` (-1, +1 for left and right, 0 for Enter) does on `line`.
@@ -119,6 +141,16 @@ pub fn key(window: usize, vk: u32, repeat: bool) -> bool {
             note("");
             true
         }
+        // F9: the next frames saved with everything they draw to, for
+        // finding what draws wrong where the player stands.
+        F9 if !repeat => {
+            #[cfg(feature = "diagnostics")]
+            match victory_gpu::ask_capture(3) {
+                Some(folder) => flash(format!("Frame saved to {}", folder.display())),
+                None => flash("Could not save the frame.".to_string()),
+            }
+            true
+        }
         _ if !menu_open() => false,
         ESC if !repeat => {
             MENU.store(false, Relaxed);
@@ -160,7 +192,7 @@ mod show {
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
     use windows_sys::core::w;
 
-    use super::{CHOSEN, LINES, MENU, NOTE, SHOW_RATE, TITLE, WINDOW, line_text};
+    use super::{CHOSEN, LINES, MENU, NOTE, SHOW_RATE, TITLE, WINDOW, flashed, line_text};
 
     /// The colour the system leaves out (see-through).
     const KEY: COLORREF = 0x00FF00FF;
@@ -260,7 +292,7 @@ mod show {
                 && wm::GetForegroundWindow() == title
                 && wm::IsIconic(title) == 0
                 && wm::IsWindowVisible(title) != 0;
-            if !front || (rate.is_none() && menu.is_empty()) {
+            if !front || (rate.is_none() && menu.is_empty() && flashed().is_none()) {
                 wm::ShowWindow(window, wm::SW_HIDE);
                 return;
             }
@@ -344,6 +376,11 @@ mod show {
                 fill(dc, RECT { left: 0, top: 0, right: box_w, bottom: line + pad * 2 }, PANEL);
                 text(dc, pad, pad, &rate, TEXT);
                 y = line + pad * 3;
+            }
+            if let Some(flash) = flashed() {
+                fill(dc, RECT { left: 0, top: y, right: w, bottom: y + line + pad * 2 }, PANEL);
+                text(dc, pad, y + pad, &flash, ACCENT);
+                y += line + pad * 3;
             }
             if !menu.is_empty() {
                 let rows = menu.len() as i32 + 3 + i32::from(!note.is_empty());

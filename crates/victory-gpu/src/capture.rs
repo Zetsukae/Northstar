@@ -8,12 +8,52 @@ use std::path::PathBuf;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-/// The folder frames go to, if capturing.
+/// The folder frames go to, if capturing: `VICTORY_CAPTURE`, or once the
+/// player asked for a capture in the game ([`ask`]) a folder of its own.
 pub(crate) fn folder() -> Option<&'static PathBuf> {
     static FOLDER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    FOLDER
-        .get_or_init(|| std::env::var_os("VICTORY_CAPTURE").map(PathBuf::from))
-        .as_ref()
+    if let Some(folder) = FOLDER.get_or_init(|| std::env::var_os("VICTORY_CAPTURE").map(PathBuf::from)) {
+        return Some(folder);
+    }
+    ASKED_FOLDER.get()
+}
+
+/// A capture asked for in the game (F9): the first of the frames and how
+/// many, and the folder they go to.
+static ASKED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+static ASKED_FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Frames the player asked for from the game: the next `frames` are saved
+/// with every texture they render to and their operation lists (as
+/// `VICTORY_CAPTURE_FRAMES` with `VICTORY_DUMP_TARGETS`). Their folder:
+/// `VICTORY_CAPTURE`, else `%LOCALAPPDATA%\victory\captures`.
+pub(crate) fn ask(frames: u64) -> Option<PathBuf> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let folder = folder().cloned().or_else(|| {
+        let base = std::env::var_os("LOCALAPPDATA")?;
+        let dir = PathBuf::from(base).join("victory").join("captures");
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(ASKED_FOLDER.get_or_init(|| dir).clone())
+    })?;
+    // Two frames on: the frame being built now has recorded part already.
+    let now = crate::queue::presented();
+    // One capture at a time (saving one takes the game half a minute).
+    let last = ASKED[0].load(Relaxed);
+    if last != 0 && now < last + ASKED[1].load(Relaxed) + 30 {
+        return Some(folder);
+    }
+    let first = now + 2;
+    ASKED[1].store(frames, Relaxed);
+    ASKED[0].store(first, Relaxed);
+    tracing::warn!(first, frames, folder = %folder.display(), "a capture asked for in the game");
+    Some(folder)
+}
+
+/// Whether frame `n` is one the player asked for.
+fn asked(n: u64) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    let first = ASKED[0].load(Relaxed);
+    first != 0 && n >= first && n < first + ASKED[1].load(Relaxed)
 }
 
 /// Frames listed in `VICTORY_CAPTURE_FRAMES` (comma-separated): saved
@@ -27,7 +67,8 @@ pub(crate) fn listed(n: u64) -> bool {
                 .filter_map(|f| f.trim().parse().ok())
                 .collect()
         })
-        .contains(&n);
+        .contains(&n)
+        || asked(n);
     // `VICTORY_CAPTURE_WORLD`: also the 2nd and the 6th frame after the first
     // one that ran 500 draws or more (a title's first 3D frames: their
     // numbers depend on how long the menus were shown), and the 30th and
@@ -358,7 +399,8 @@ static TARGETS: std::sync::Mutex<Vec<(usize, std::sync::Arc<crate::resource::Hos
 
 fn dump_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| folder().is_some() && crate::switch::on("VICTORY_DUMP_TARGETS"))
+    ASKED[0].load(std::sync::atomic::Ordering::Relaxed) != 0
+        || *ON.get_or_init(|| folder().is_some() && crate::switch::on("VICTORY_DUMP_TARGETS"))
 }
 
 /// Notes a title texture the frame being built renders to or writes.

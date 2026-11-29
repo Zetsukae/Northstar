@@ -114,6 +114,13 @@ mod texback;
 #[cfg(windows)]
 pub use host::on_failure;
 
+/// Saves the next `frames` frames with everything they render to (the
+/// in-game capture key); the folder they go to. Diagnostics builds only.
+#[cfg(all(windows, feature = "diagnostics"))]
+pub fn ask_capture(frames: u64) -> Option<std::path::PathBuf> {
+    capture::ask(frames)
+}
+
 /// Whether `switch` is on now, if it is one of those `VICTORY_AB` turns on and
 /// off while the title runs (`ab`).
 #[cfg(all(windows, feature = "diagnostics"))]
