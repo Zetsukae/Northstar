@@ -691,126 +691,286 @@ button {
   letter-spacing: 0.06em;
 }
 
-.settings-panel {
-  width: min(100%, 640px);
-  padding: 26px 30px 22px;
-  border: 1px solid rgb(255 255 255 / 22%);
-  border-radius: 10px;
-  background: rgb(12 10 16 / 72%);
-  box-shadow: 0 18px 48px rgb(0 0 0 / 37%);
-  color: #f1f1f1;
-  backdrop-filter: blur(10px);
-}
-
-.settings-panel h1 {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-
-.settings-note {
-  margin: 6px 0 14px;
-  color: rgb(255 255 255 / 60%);
-  font-size: 12px;
-}
-
-.setting {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 13px 0;
-  border-top: 1px solid rgb(255 255 255 / 10%);
-  cursor: pointer;
-}
-
-.setting-text {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.setting-name {
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.setting-name em {
-  margin-left: 6px;
-  padding: 1px 6px;
-  border: 1px solid rgb(255 255 255 / 35%);
-  border-radius: 3px;
-  color: rgb(255 255 255 / 75%);
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.setting-help {
-  color: rgb(255 255 255 / 62%);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.setting select {
-  min-width: 150px;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid rgb(255 255 255 / 30%);
-  border-radius: 5px;
-  background: #1b1820;
-  color: #f1f1f1;
-  font: inherit;
-  font-size: 13px;
-}
-
-.setting input[type="checkbox"] {
-  position: relative;
-  width: 44px;
-  height: 24px;
-  flex: 0 0 44px;
-  margin: 0;
-  border-radius: 12px;
-  appearance: none;
-  background: rgb(255 255 255 / 22%);
-  cursor: pointer;
-  transition: background-color 140ms ease;
-}
-
-.setting input[type="checkbox"]::after {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #fff;
-  content: "";
-  transition: transform 140ms ease;
-}
-
-.setting input[type="checkbox"]:checked {
-  background: #e8843c;
-}
-
-.setting input[type="checkbox"]:checked::after {
-  transform: translateX(20px);
-}
-
-.setting select:focus-visible,
-.setting input[type="checkbox"]:focus-visible,
-.nav-item:focus-visible {
+.nav-item:focus-visible,
+.settings-tab:focus-visible,
+.settings-arrow:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 3px;
 }
 
-.settings-status {
-  min-height: 16px;
-  margin: 12px 0 0;
-  color: rgb(255 255 255 / 65%);
-  font-size: 12px;
+/* The settings screen: a menu like a game's own, over a purple wash of the
+   launcher's background. */
+.settings-page {
+  place-items: stretch;
+  padding: 0;
+  background: linear-gradient(135deg, rgb(58 30 78 / 88%) 0%, rgb(104 52 112 / 80%) 55%, rgb(150 74 128 / 72%) 100%);
 }
+
+.settings-screen {
+  --menu-font: "Bahnschrift", "Arial Narrow", "Segoe UI", sans-serif;
+  --accent: #ff7aa8;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  padding: 18px clamp(28px, 3.2vw, 48px) 22px;
+  color: #fff;
+  font-family: var(--menu-font);
+}
+
+.settings-title {
+  margin: 0;
+  font-size: clamp(30px, 3vw, 40px);
+  font-stretch: 75%;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.settings-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.settings-tab-row {
+  display: flex;
+  gap: 4px;
+}
+
+.settings-tab {
+  padding: 6px 16px 5px;
+  border: 0;
+  border-right: 1px solid rgb(255 255 255 / 18%);
+  background: transparent;
+  color: rgb(255 255 255 / 88%);
+  font-family: var(--menu-font);
+  font-size: 19px;
+  font-stretch: 75%;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.settings-tab:hover {
+  color: #fff;
+}
+
+.settings-tab.is-active {
+  background: #fff;
+  color: #2a1633;
+}
+
+.key-chip {
+  display: inline-grid;
+  min-width: 26px;
+  height: 20px;
+  place-items: center;
+  padding: 0 5px;
+  border: 2px solid rgb(255 255 255 / 85%);
+  border-radius: 7px;
+  color: #fff;
+  font-family: var(--menu-font);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.settings-body {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(300px, 500px) 1fr;
+  gap: clamp(24px, 4vw, 72px);
+  margin-top: 28px;
+}
+
+.settings-column {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  padding-right: 14px;
+  border-right: 4px solid rgb(255 255 255 / 12%);
+}
+
+.settings-section-title,
+.settings-detail-name {
+  margin: 0 0 14px;
+  font-size: clamp(24px, 2.4vw, 32px);
+  font-stretch: 75%;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.05;
+  text-transform: uppercase;
+}
+
+.settings-rows {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 54px;
+  padding: 0 14px 0 16px;
+  border-bottom: 1px solid rgb(255 255 255 / 14%);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 17px;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.settings-row:hover {
+  background: rgb(255 255 255 / 8%);
+}
+
+.settings-row.is-chosen {
+  border-bottom-color: transparent;
+  background: linear-gradient(90deg, #fff 0%, #f6eef6 70%, #e9dbe9 100%);
+  color: #2a1633;
+}
+
+.settings-row-label em {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  opacity: 0.7;
+  text-transform: uppercase;
+}
+
+.settings-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.settings-value {
+  font-weight: 600;
+}
+
+.settings-index {
+  min-width: 3.4em;
+  opacity: 0.75;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.settings-arrow {
+  display: grid;
+  width: 22px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.settings-arrow:hover {
+  color: var(--accent);
+}
+
+.settings-count {
+  margin: auto 0 0;
+  padding-top: 18px;
+  color: rgb(255 255 255 / 70%);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-detail {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  max-width: 560px;
+  padding-top: 2px;
+}
+
+.settings-detail-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 18px;
+  color: #fff;
+  font-size: 20px;
+  font-stretch: 75%;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.settings-detail-value::before {
+  width: 14px;
+  height: 14px;
+  border: 3px solid rgb(255 255 255 / 85%);
+  border-radius: 50%;
+  background: var(--accent);
+  content: "";
+}
+
+.settings-detail-help {
+  margin: 0;
+  color: rgb(255 255 255 / 86%);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.settings-detail-note {
+  margin: 22px 0 0;
+  color: rgb(255 255 255 / 60%);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+}
+
+.settings-hints {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 26px;
+  margin-top: 14px;
+  font-size: 17px;
+  font-stretch: 75%;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.settings-hints > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-status {
+  min-width: 6em;
+  color: rgb(255 255 255 / 75%);
+  text-align: right;
+}
+
+@media (max-width: 860px) {
+  .settings-body {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-column {
+    border-right: 0;
+  }
+}
+

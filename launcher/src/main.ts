@@ -399,7 +399,7 @@ type GameSettings = {
 };
 
 const settingsForm = requireElement<HTMLFormElement>("#settings-form");
-const settingsStatus = requireElement<HTMLParagraphElement>("#settings-status");
+const settingsStatus = requireElement<HTMLElement>("#settings-status");
 
 function field<T extends HTMLElement>(name: string): T {
   const element = settingsForm.elements.namedItem(name);
@@ -443,7 +443,219 @@ settingsForm.addEventListener("change", () => {
 });
 
 void invoke<GameSettings>("get_settings")
-  .then(fillSettings)
+  .then((settings) => {
+    fillSettings(settings);
+    renderSettings();
+  })
   .catch((error: unknown) => {
     settingsStatus.textContent = `Could not read the settings: ${String(error)}`;
   });
+
+// The settings screen: sections as tabs, each setting a row whose value is
+// changed with its arrows (or the keyboard's), and the chosen one described
+// on the right. The rows change the hidden form's fields, which keep the
+// values and save them.
+type SettingRow = {
+  name: string;
+  label: string;
+  help: string;
+  section: string;
+  experimental?: boolean;
+};
+
+const SETTING_ROWS: SettingRow[] = [
+  {
+    name: "console",
+    label: "Console profile",
+    help: "Series X renders more detail. Series S is lighter and faster.",
+    section: "Display",
+  },
+  {
+    name: "output",
+    label: "Output resolution",
+    help: "The resolution the game renders for.",
+    section: "Display",
+  },
+  {
+    name: "waterRays",
+    label: "Water reflections",
+    help: "Screen-space reflections on water and wet ground. If characters glitch while water is in view, turn this off.",
+    section: "Graphics",
+  },
+  {
+    name: "rayTracing",
+    label: "Ray tracing",
+    help: "Builds the ray-tracing structures. Unfinished: may slow the game or break lighting.",
+    section: "Graphics",
+    experimental: true,
+  },
+  {
+    name: "extraCompute",
+    label: "Extra compute passes",
+    help: "Runs the console's pre-built compute programs. Known issue: dark blocks on characters outdoors.",
+    section: "Graphics",
+    experimental: true,
+  },
+  {
+    name: "ports",
+    label: "Renderer speed-ups",
+    help: "The five renderer ports. Much faster; turn off only to compare.",
+    section: "Performance",
+  },
+  {
+    name: "memorySaver",
+    label: "Memory saver",
+    help: "When the PC runs short of memory, keeps fewer idle copies of the game's memory. May cost a little speed.",
+    section: "Performance",
+  },
+];
+
+const SETTING_SECTIONS = [...new Set(SETTING_ROWS.map((row) => row.section))];
+let settingsSection = 0;
+let settingsChosen = 0;
+
+const tabRow = requireElement<HTMLDivElement>("#settings-tabs");
+const rowList = requireElement<HTMLDivElement>("#settings-rows");
+
+function sectionRows(): SettingRow[] {
+  return SETTING_ROWS.filter((row) => row.section === SETTING_SECTIONS[settingsSection]);
+}
+
+/** A setting's choices (labels) and which one it has. */
+function settingChoices(row: SettingRow): { labels: string[]; at: number } {
+  const element = field<HTMLElement>(row.name);
+  if (element instanceof HTMLSelectElement) {
+    return { labels: Array.from(element.options, (option) => option.text), at: element.selectedIndex };
+  }
+  const checked = (element as HTMLInputElement).checked;
+  return { labels: ["Off", "On"], at: checked ? 1 : 0 };
+}
+
+/** Moves a setting `step` choices along (wrapping) and saves it. */
+function stepSetting(row: SettingRow, step: number): void {
+  const element = field<HTMLElement>(row.name);
+  if (element instanceof HTMLSelectElement) {
+    const count = element.options.length;
+    element.selectedIndex = (element.selectedIndex + step + count) % count;
+  } else {
+    const box = element as HTMLInputElement;
+    box.checked = !box.checked;
+  }
+  settingsForm.dispatchEvent(new Event("change"));
+  renderSettings();
+}
+
+function renderSettings(): void {
+  const rows = sectionRows();
+  settingsChosen = Math.min(settingsChosen, rows.length - 1);
+
+  tabRow.replaceChildren(
+    ...SETTING_SECTIONS.map((section, index) => {
+      const tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "settings-tab";
+      tab.setAttribute("role", "tab");
+      tab.textContent = section;
+      tab.classList.toggle("is-active", index === settingsSection);
+      tab.setAttribute("aria-selected", String(index === settingsSection));
+      tab.addEventListener("click", () => {
+        settingsSection = index;
+        settingsChosen = 0;
+        renderSettings();
+      });
+      return tab;
+    }),
+  );
+
+  requireElement<HTMLHeadingElement>("#settings-section-title").textContent = SETTING_SECTIONS[settingsSection];
+
+  rowList.replaceChildren(
+    ...rows.map((row, index) => {
+      const { labels, at } = settingChoices(row);
+      const item = document.createElement("div");
+      item.className = "settings-row";
+      item.setAttribute("role", "option");
+      item.classList.toggle("is-chosen", index === settingsChosen);
+      item.setAttribute("aria-selected", String(index === settingsChosen));
+      item.addEventListener("click", () => {
+        settingsChosen = index;
+        renderSettings();
+      });
+
+      const label = document.createElement("span");
+      label.className = "settings-row-label";
+      label.textContent = row.label;
+      if (row.experimental) {
+        const tag = document.createElement("em");
+        tag.textContent = "Experimental";
+        label.append(tag);
+      }
+
+      const control = document.createElement("span");
+      control.className = "settings-switch";
+      const arrow = (glyph: string, step: number): HTMLButtonElement => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "settings-arrow";
+        button.textContent = glyph;
+        button.setAttribute("aria-label", step < 0 ? `Previous ${row.label}` : `Next ${row.label}`);
+        button.addEventListener("click", (event) => {
+          event.stopPropagation();
+          settingsChosen = index;
+          stepSetting(row, step);
+        });
+        return button;
+      };
+      const value = document.createElement("span");
+      value.className = "settings-value";
+      value.textContent = labels[at] ?? "";
+      const count = document.createElement("span");
+      count.className = "settings-index";
+      count.textContent = `${at + 1} / ${labels.length}`;
+      control.append(value, count, arrow("‹", -1), arrow("›", 1));
+
+      item.append(label, control);
+      return item;
+    }),
+  );
+
+  requireElement<HTMLParagraphElement>("#settings-count").textContent = `${settingsChosen + 1} / ${rows.length}`;
+
+  const chosen = rows[settingsChosen];
+  if (chosen) {
+    const { labels, at } = settingChoices(chosen);
+    requireElement<HTMLHeadingElement>("#settings-detail-name").textContent = chosen.label;
+    requireElement<HTMLParagraphElement>("#settings-detail-value").textContent = labels[at] ?? "";
+    requireElement<HTMLParagraphElement>("#settings-detail-help").textContent = chosen.help;
+  }
+}
+
+// The keyboard on the settings screen: arrows choose and change, Q and E
+// change section.
+document.addEventListener("keydown", (event: KeyboardEvent) => {
+  const page = document.querySelector<HTMLElement>('[data-page="settings"]');
+  if (!page || page.hidden || event.altKey || event.ctrlKey || event.metaKey) {
+    return;
+  }
+  const rows = sectionRows();
+  const key = event.key.toLowerCase();
+  if (key === "arrowup" || key === "arrowdown") {
+    settingsChosen = (settingsChosen + (key === "arrowup" ? rows.length - 1 : 1)) % rows.length;
+    renderSettings();
+  } else if (key === "arrowleft" || key === "arrowright" || key === "enter") {
+    const row = rows[settingsChosen];
+    if (row) {
+      stepSetting(row, key === "arrowleft" ? -1 : 1);
+    }
+  } else if (key === "q" || key === "e") {
+    const count = SETTING_SECTIONS.length;
+    settingsSection = (settingsSection + (key === "q" ? count - 1 : 1)) % count;
+    settingsChosen = 0;
+    renderSettings();
+  } else {
+    return;
+  }
+  event.preventDefault();
+});
+
+renderSettings();

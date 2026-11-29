@@ -121,76 +121,54 @@
           </div>
         </section>
 
-        <section class="panel-page" data-page="settings" hidden>
-          <form id="settings-form" class="settings-panel">
-            <h1>Game settings</h1>
-            <p class="settings-note">Applied the next time the game starts.</p>
-
-            <label class="setting">
-              <span class="setting-text">
-                <span class="setting-name">Console profile</span>
-                <span class="setting-help">Series X renders more detail. Series S is lighter and faster.</span>
-              </span>
-              <select name="console">
-                <option value="series-x">Series X</option>
-                <option value="series-s">Series S</option>
-              </select>
-            </label>
-
-            <label class="setting">
-              <span class="setting-text">
-                <span class="setting-name">Output resolution</span>
-                <span class="setting-help">The resolution the game renders for.</span>
-              </span>
-              <select name="output">
-                <option value="1920x1080">1920 × 1080</option>
-                <option value="2560x1440">2560 × 1440</option>
-                <option value="3840x2160">3840 × 2160</option>
-              </select>
-            </label>
-
-            <label class="setting">
-              <span class="setting-text">
-                <span class="setting-name">Renderer speed-ups</span>
-                <span class="setting-help">The five renderer ports. Much faster; turn off only to compare.</span>
-              </span>
-              <input type="checkbox" name="ports" />
-            </label>
-
-            <label class="setting">
-              <span class="setting-text">
-                <span class="setting-name">Memory saver</span>
-                <span class="setting-help">When the PC runs short of memory, keeps fewer idle copies of the game's memory. May cost a little speed.</span>
-              </span>
-              <input type="checkbox" name="memorySaver" />
-            </label>
-
-            <label class="setting">
-              <span class="setting-text">
-                <span class="setting-name">Water reflections</span>
-                <span class="setting-help">Screen-space reflections on water and wet ground. Off, wet sand and mud turn black. If characters glitch while water is in view, turn this off.</span>
-              </span>
-              <input type="checkbox" name="waterRays" />
-            </label>
-
-            <label class="setting">
-              <span class="setting-text">
-                <span class="setting-name">Ray tracing <em>experimental</em></span>
-                <span class="setting-help">Builds the ray-tracing structures. Unfinished: may slow the game or break lighting.</span>
-              </span>
-              <input type="checkbox" name="rayTracing" />
-            </label>
-
-            <label class="setting">
-              <span class="setting-text">
-                <span class="setting-name">Extra compute passes <em>experimental</em></span>
-                <span class="setting-help">Runs the console's pre-built compute programs. Known issue: dark blocks on characters outdoors.</span>
-              </span>
-              <input type="checkbox" name="extraCompute" />
-            </label>
-
-            <p id="settings-status" class="settings-status" aria-live="polite"></p>
+        <section class="panel-page settings-page" data-page="settings" hidden>
+          <!-- The values themselves: hidden fields the switchers below change. -->
+          <form id="settings-form" hidden>
+            <select name="console">
+              <option value="series-x">Series X</option>
+              <option value="series-s">Series S</option>
+            </select>
+            <select name="output">
+              <option value="1920x1080">1920 × 1080</option>
+              <option value="2560x1440">2560 × 1440</option>
+              <option value="3840x2160">3840 × 2160</option>
+            </select>
+            <input type="checkbox" name="ports" />
+            <input type="checkbox" name="memorySaver" />
+            <input type="checkbox" name="waterRays" />
+            <input type="checkbox" name="rayTracing" />
+            <input type="checkbox" name="extraCompute" />
           </form>
+
+          <div class="settings-screen">
+            <h1 class="settings-title">Settings</h1>
+            <nav class="settings-tabs" aria-label="Settings sections">
+              <span class="key-chip" aria-hidden="true">Q</span>
+              <div id="settings-tabs" class="settings-tab-row" role="tablist"></div>
+              <span class="key-chip" aria-hidden="true">E</span>
+            </nav>
+
+            <div class="settings-body">
+              <div class="settings-column">
+                <h2 id="settings-section-title" class="settings-section-title"></h2>
+                <div id="settings-rows" class="settings-rows" role="listbox" tabindex="0"></div>
+                <p id="settings-count" class="settings-count"></p>
+              </div>
+
+              <aside class="settings-detail" aria-live="polite">
+                <h2 id="settings-detail-name" class="settings-detail-name"></h2>
+                <p id="settings-detail-value" class="settings-detail-value"></p>
+                <p id="settings-detail-help" class="settings-detail-help"></p>
+                <p class="settings-detail-note">Applied the next time the game starts.</p>
+              </aside>
+            </div>
+
+            <footer class="settings-hints">
+              <span><span class="key-chip">↑</span><span class="key-chip">↓</span> Choose</span>
+              <span><span class="key-chip">←</span><span class="key-chip">→</span> Change</span>
+              <span id="settings-status" class="settings-status" aria-live="polite"></span>
+            </footer>
+          </div>
         </section>
 
       </main>
