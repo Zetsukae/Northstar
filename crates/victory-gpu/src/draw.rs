@@ -2847,6 +2847,8 @@ impl State {
             return;
         }
         #[cfg(feature = "diagnostics")]
+        self.note_table_views(p, [x, y, z]);
+        #[cfg(feature = "diagnostics")]
         list.note_op(|| self.op_text(format!("dispatch {x}x{y}x{z}"), true));
         #[cfg(feature = "diagnostics")]
         if crate::pipeline::is_builder(self.pipeline as This) {
@@ -3966,6 +3968,28 @@ impl State {
     /// record count at `count` if the title gives one: the GPU reads them
     /// from the buffer's host copy, where earlier dispatches may have
     /// written them. False if it cannot run on the host.
+    /// Diagnostics (`VICTORY_TABLE_VIEWS=<shader hash>,..`): the buffer views
+    /// such a compute program's tables hold at its first few dispatches.
+    #[cfg(feature = "diagnostics")]
+    fn note_table_views(&self, p: &HostPipeline, groups: [u32; 3]) {
+        let Ok(wanted) = std::env::var("VICTORY_TABLE_VIEWS") else { return };
+        let Some(stage) = p.stages.first() else { return };
+        if !wanted.split(',').any(|h| h.trim() == stage.shader.hash) {
+            return;
+        }
+        static SAID: AtomicU64 = AtomicU64::new(0);
+        if SAID.fetch_add(1, Ordering::Relaxed) >= 6 {
+            return;
+        }
+        for u in stage.translated().used.iter().filter(|u| u.root == RootType::Table && u.dwords == 4) {
+            let view = match self.roots_ref(true).get(usize::from(u.slot)) {
+                Some(&Root::Table(table)) => crate::descriptor::view(table + u64::from(u.table_offset_dwords) * 4),
+                _ => None,
+            };
+            tracing::warn!(shader = %stage.shader.hash, kind = ?u.kind, slot = u.slot, dword = u.table_offset_dwords, stride = u.stride, ?view, ?groups, "a table's buffer view");
+        }
+    }
+
     pub(crate) fn execute_indirect(
         &mut self,
         list: &HostList,
@@ -4024,6 +4048,10 @@ impl State {
                 p.compute, p.mesh, self.topology
             ));
             return false;
+        }
+        #[cfg(feature = "diagnostics")]
+        if p.compute {
+            self.note_table_views(p, [0, 0, 0]);
         }
         let len = u64::from(stride) * u64::from(max.max(1));
         let Some(args) = crate::shadow::find_any(arguments, len) else {

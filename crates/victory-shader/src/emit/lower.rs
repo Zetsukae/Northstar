@@ -5880,6 +5880,17 @@ impl<'a> Lower<'a> {
         let inst: &'a Inst = &self.x.p.blocks[b].insts[i];
         let offset = inst.machine.offset;
         let name = inst.name();
+        // Diagnostics (`VICTORY_DROP_AT=<code bytes>:<hex offset>,..`): the
+        // stores at those offsets of the program whose code is that long
+        // are left out, to find which write of a program does harm.
+        if (name.contains("store") || name.contains("atomic"))
+            && let Ok(drop) = std::env::var("VICTORY_DROP_AT")
+            && let Some((len, offsets)) = drop.split_once(':')
+            && len.trim().parse() == Ok(self.x.native.code.len())
+            && offsets.split(',').any(|o| usize::from_str_radix(o.trim(), 16) == Ok(offset))
+        {
+            return Ok(());
+        }
         self.local_ok = name.starts_with("s_bcnt1_i32_")
             || name.starts_with("s_ff1_i32_")
             || name.starts_with("v_mbcnt_");
