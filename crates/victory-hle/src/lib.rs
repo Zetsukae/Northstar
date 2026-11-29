@@ -18,6 +18,8 @@ pub use victory_gpu::frame_phase;
 pub use victory_gpu::frames_begun;
 
 pub mod modules;
+#[cfg_attr(not(windows), allow(dead_code))]
+pub mod overlay;
 mod registry;
 pub mod runtime;
 

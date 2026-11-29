@@ -1209,6 +1209,10 @@ mod host {
         }
 
         fn keys(&mut self) -> Vec<KeyState> {
+            // The in-game menu has the keyboard while it is open.
+            if crate::overlay::menu_open() {
+                return Vec::new();
+            }
             #[cfg(feature = "diagnostics")]
             let mut down = scripted();
             #[cfg(not(feature = "diagnostics"))]

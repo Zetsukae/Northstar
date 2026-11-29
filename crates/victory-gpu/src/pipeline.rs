@@ -341,11 +341,32 @@ pub(crate) fn is_builder(this: This) -> bool {
 // shortcut: the water loses its screen-space reflections.
 #[cfg(windows)]
 pub(crate) fn water_rays_off(this: This) -> bool {
-    static KEPT: OnceLock<bool> = OnceLock::new();
-    if this.is_null() || *KEPT.get_or_init(|| std::env::var_os("VICTORY_WATER_RAYS").is_some_and(|v| v == "1")) {
+    if this.is_null() || water_rays() {
         return false;
     }
     pipeline(this).shaders.iter().any(|s| s.water_rays)
+}
+
+/// Whether the water's screen-space ray pre-pass runs ([`water_rays_off`]):
+/// `VICTORY_WATER_RAYS=1` at the start, then as the in-game menu sets it.
+/// 0: not read yet, 1: off, 2: on.
+static WATER_RAYS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn water_rays() -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    match WATER_RAYS.load(Relaxed) {
+        0 => {
+            let on = std::env::var_os("VICTORY_WATER_RAYS").is_some_and(|v| v == "1");
+            WATER_RAYS.store(if on { 2 } else { 1 }, Relaxed);
+            on
+        }
+        state => state == 2,
+    }
+}
+
+/// Turns the water's screen-space ray pre-pass on or off from now on.
+pub fn set_water_rays(on: bool) {
+    WATER_RAYS.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// A stage of the builder was dropped after all: none runs for the rest of

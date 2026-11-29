@@ -434,6 +434,11 @@ extern "system" fn window_proc(
         }
         return 0;
     }
+    // F1 (frame counter), F2 (the menu) and, while the menu is open, the
+    // keys that work it.
+    if message == wm::WM_KEYDOWN && crate::overlay::key(hwnd as usize, wparam as u32, lparam & 1 << 30 != 0) {
+        return 0;
+    }
     // SAFETY: the procedure `hook` stored, called the way the system would.
     unsafe {
         let title = wm::GetPropW(hwnd, TITLE_PROC);
