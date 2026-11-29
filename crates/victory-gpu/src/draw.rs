@@ -1361,7 +1361,8 @@ impl State {
                     Some(&Root::Table(table)) => crate::descriptor::view(table + u64::from(dword) * 4),
                     _ => None,
                 };
-                tracing::warn!(slot, dword, ?view, "a shader takes the address of a buffer view that is not there: it reads 0");
+                let pipeline = crate::pipeline::host_pipeline(self.pipeline as This).map(|p| p.name.clone());
+                tracing::warn!(slot, dword, ?view, ?pipeline, "a shader takes the address of a buffer view that is not there: it reads 0");
             }
         }
         if kind == USER_VIEW_ADDRESS {
