@@ -4509,6 +4509,14 @@ fn make_twinned(
                 return make(&view, at);
             }
             const BUFFER: u32 = 1;
+            if resource[0] != BUFFER && !*unordered {
+                // A shader view of a texture that has no host texture: one
+                // at address 0 is the title's stand-in for a texture that
+                // is not there (some thousand a minute in the world, said
+                // as unordered views by the warning below until
+                // 2026-11-29). Null, as before.
+                return None;
+            }
             if resource[0] != BUFFER {
                 // shortcut: unordered access to a texture the title placed
                 // itself is not mirrored; give it a resource as shader
@@ -4526,7 +4534,7 @@ fn make_twinned(
                         address = format_args!("{at:#x}"),
                         times,
                         "placed unordered texture view not mirrored (null: writes through it are lost): resource {resource:?}, view {:?}",
-                        &desc[..10]
+                        &desc[..]
                     );
                 }
                 return None;
