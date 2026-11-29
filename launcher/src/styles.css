@@ -254,8 +254,7 @@ button {
   position: absolute;
   z-index: -2;
   inset: 0;
-  /* The game's own splash picture, from its folder (set by main.ts). */
-  background-image: none;
+  background-image: url("./assets/background.jpg");
   background-position: center;
   background-size: cover;
   transform: scale(1.015);

@@ -110,7 +110,7 @@ function setState(nextState: LauncherState, detail?: string): void {
 }
 
 // The game's own pictures, read from the folder of the chosen game: its
-// splash behind the page and on the card, its logo as the title. None ship
+// splash on the card, its logo as the title. None ship
 // with the launcher; without a game path the page is plain.
 async function showGameArt(): Promise<void> {
   const art = async (which: string): Promise<string | null> =>
@@ -131,10 +131,6 @@ async function showGameArt(): Promise<void> {
   show("#game-logo-art", logo);
   show("#game-icon-art", icon);
   show("#feature-art", splash);
-  const backdrop = document.querySelector<HTMLDivElement>(".backdrop");
-  if (backdrop) {
-    backdrop.style.backgroundImage = splash ? `url("${splash}")` : "none";
-  }
 }
 
 async function refresh(): Promise<void> {
