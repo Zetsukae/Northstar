@@ -472,6 +472,7 @@ button {
   /* (The game's logo picture is square: its store tile.) */
   width: min(100%, 200px);
   height: auto;
+  margin: 0 auto;
   border-radius: 10px;
   filter: drop-shadow(0 9px 18px rgb(0 0 0 / 45%));
 }
@@ -506,7 +507,6 @@ button {
   flex-direction: column;
   align-items: center;
   min-height: 126px;
-  margin-left: 85px;
   margin-top: 26px;
 }
 
@@ -577,10 +577,6 @@ button {
 .game-page.no-game .game-logo,
 .game-page.no-game .feature-card {
   display: none;
-}
-
-.game-page.no-game .action-area {
-  margin-left: 0;
 }
 
 .feature-card {
