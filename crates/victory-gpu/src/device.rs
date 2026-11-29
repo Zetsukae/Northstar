@@ -1,4 +1,4 @@
-//! The device titles get from device creation, laid out as their inlined
+﻿//! The device titles get from device creation, laid out as their inlined
 //! code expects: the object header, then device fields. Its table starts
 //! like the PC device interface (IUnknown, the object methods, then the
 //! device methods in PC order); console additions follow. Methods we have
@@ -350,10 +350,19 @@ fn feature_levels(data: *mut c_void) -> HRESULT {
 /// (title+0x2477578 and title+0x24800d5) as `(this, description, interface
 /// id, out)`, asks for `ID3D12PipelineState`, and on success keeps the
 /// object `out` names and draws with it; on failure it goes without that
-/// pipeline, silently. What the descriptions hold is not known: the calls
-/// fail as they always did, with `out` null, and the first ones log the
-/// description's words and what its first word points at, so that the two
-/// methods can be written.
+/// pipeline, silently (title+0x2477589: a failure moves on to the next
+/// pipeline of its list). 0x1c8 is `DeserializeGraphicsPipelineStateX`:
+/// over 16,000 calls before the world (2026-11-29), the description a root
+/// signature then (pointer, size) pairs: a register packet, pipeline
+/// metadata (an input layout's semantics among it), then code and
+/// metadata of each stage in the order PS, VS, GS, ES, HS, LS, FS. Of a
+/// sample across a run, a third were a pixel and a GS-slot stage (the
+/// primitive shaders world geometry is drawn with), the rest vertex
+/// pipelines; none of them is drawn. The calls fail as they always did,
+/// with `out` null, and the first ones log the description's words and
+/// what its first word points at, so that the two methods can be written
+/// (`VICTORY_DESERIALIZE_DUMP=<folder>`: some graphics descriptions'
+/// pieces, one file each).
 /// shortcut: not implemented. Answering `S_OK` here without making the
 /// pipeline would hand the title whatever its stack held as an object.
 extern "system" fn unknown_pipeline<const SLOT: usize>(
@@ -368,6 +377,30 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
     if !out.is_null() {
         // SAFETY: the title's out pointer (a local of its own).
         unsafe { *out = std::ptr::null() };
+    }
+    // Diagnostics (`VICTORY_DESERIALIZE_DUMP=<folder>`): the first 64
+    // graphics descriptions' pieces, one file each: the description's words
+    // are (root signature, then pointer and size pairs).
+    #[cfg(all(windows, feature = "diagnostics"))]
+    if SLOT == 0x1c8 && (calls <= 16 || calls.is_multiple_of(256)) && let Some(dir) = std::env::var_os("VICTORY_DESERIALIZE_DUMP") {
+        let mut head = [0u8; 8 * 32];
+        if crate::host::read_into(desc, &mut head) {
+            let word = |i: usize| u64::from_le_bytes(head[8 * i..8 * i + 8].try_into().unwrap_or([0; 8]));
+            let mut out = Vec::new();
+            out.extend_from_slice(&head);
+            for pair in 0..15 {
+                let (at, size) = (word(1 + 2 * pair), word(2 + 2 * pair));
+                if at == 0 || size == 0 || size > 1 << 20 {
+                    continue;
+                }
+                let mut bytes = vec![0u8; size as usize];
+                if crate::host::read_into(at as *const u8, &mut bytes) {
+                    out.extend_from_slice(format!("\n--piece {pair} size {size:#x}--\n").as_bytes());
+                    out.extend_from_slice(&bytes);
+                }
+            }
+            let _ = std::fs::write(std::path::Path::new(&dir).join(format!("g{calls:04}.bin")), out);
+        }
     }
     if calls <= 4 || calls.is_power_of_two() {
         // Sixteen 64-bit words at `at`, read through the kernel: neither
