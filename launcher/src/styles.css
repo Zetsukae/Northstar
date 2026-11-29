@@ -701,9 +701,31 @@ button {
 /* The settings screen: a menu like a game's own, over a purple wash of the
    launcher's background. */
 .settings-page {
+  position: relative;
+  isolation: isolate;
   place-items: stretch;
   padding: 0;
+}
+
+/* Its purple wash comes in from the left, its right edge slanted, and
+   ends as the whole page. */
+.settings-page::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
   background: linear-gradient(135deg, rgb(58 30 78 / 88%) 0%, rgb(104 52 112 / 80%) 55%, rgb(150 74 128 / 72%) 100%);
+  content: "";
+  animation: settings-wash-in 520ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
+}
+
+@keyframes settings-wash-in {
+  from {
+    clip-path: polygon(0 0, 0 0, -60% 100%, 0 100%);
+  }
+
+  to {
+    clip-path: polygon(0 0, 160% 0, 100% 100%, 0 100%);
+  }
 }
 
 .settings-screen {
@@ -970,6 +992,16 @@ button {
   animation: page-in 260ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
+/* (The settings page's wash slides in on its own: only its content fades
+   and rises.) */
+.settings-page:not([hidden]) {
+  animation: none;
+}
+
+.settings-page:not([hidden]) .settings-screen {
+  animation: page-in 260ms cubic-bezier(0.2, 0.7, 0.2, 1) 120ms both;
+}
+
 @keyframes page-in {
   from {
     opacity: 0;
@@ -983,7 +1015,10 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-page]:not([hidden]) {
+  [data-page]:not([hidden]),
+  .settings-page::before,
+  .settings-page:not([hidden]) .settings-screen {
     animation-duration: 1ms;
+    animation-delay: 0ms;
   }
 }
