@@ -2,8 +2,8 @@
 
 //! The launcher's native side: it keeps the path of the game's executable
 //! the player chose, and starts Northstar (`victory run <game> --execute`)
-//! on it with the settings the project plays with. The interface comes from
-//! NoOneCanSeeThruTheM00n's FakeGTAVILauncher (MIT).
+//! on it with the settings the project plays with. The interface is based on
+//! a launcher by NoOneCanSeeThruTheM00n (MIT).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -299,6 +299,32 @@ fn game_image(app: AppHandle, which: String) -> Result<Option<String>, String> {
     }
 }
 
+/// The game's name, as its own `MicrosoftGame.Config` gives it
+/// (`DefaultDisplayName`), or `None` when no game path is set or the file
+/// does not say. The launcher itself names no game.
+#[tauri::command]
+fn game_name(app: AppHandle) -> Result<Option<String>, String> {
+    let Some(executable) = kept_path(&app)? else { return Ok(None) };
+    let Some(folder) = executable.parent() else { return Ok(None) };
+    let Ok(text) = fs::read_to_string(folder.join("MicrosoftGame.Config")) else { return Ok(None) };
+    Ok(display_name(&text))
+}
+
+/// `DefaultDisplayName="…"` of a game config, with XML's entities undone.
+fn display_name(config: &str) -> Option<String> {
+    const KEY: &str = "DefaultDisplayName=\"";
+    let start = config.find(KEY)? + KEY.len();
+    let end = start + config[start..].find('"')?;
+    let name = config[start..end]
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    let name = name.trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 /// Standard base64, with padding.
 fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -477,6 +503,7 @@ fn main() {
             set_game_path,
             forget_game_path,
             game_image,
+            game_name,
             play_game,
             get_game_running,
             close_game,
@@ -496,5 +523,13 @@ mod tests {
         assert_eq!(super::base64(b"M"), "TQ==");
         assert_eq!(super::base64(b""), "");
         assert_eq!(super::base64(&[0xff, 0xfe, 0xfd, 0xfc]), "//79/A==");
+    }
+
+    #[test]
+    fn the_display_name_comes_from_the_config() {
+        let config = r#"<ShellVisuals DefaultDisplayName="Tom &amp; Jerry" Description="x" />"#;
+        assert_eq!(super::display_name(config).as_deref(), Some("Tom & Jerry"));
+        assert_eq!(super::display_name(r#"<ShellVisuals DefaultDisplayName="" />"#), None);
+        assert_eq!(super::display_name("<Game />"), None);
     }
 }

@@ -234,6 +234,22 @@ button {
   display: block;
 }
 
+.library-empty {
+  margin: 0 0 0 5px;
+  color: rgb(255 255 255 / 55%);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.library-empty[hidden],
+.library-game[hidden] {
+  display: none;
+}
+
+.launcher.is-sidebar-collapsed .library-empty {
+  display: none;
+}
+
 .library-game-name {
   font-size: 12px;
   font-weight: 600;

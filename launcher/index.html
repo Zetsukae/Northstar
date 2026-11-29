@@ -15,11 +15,12 @@
 
         <section class="library">
           <h2>My library</h2>
-          <button class="library-game is-selected" type="button" aria-current="page">
+          <p id="library-empty" class="library-empty">There's no game in your library.</p>
+          <button class="library-game is-selected" type="button" aria-current="page" hidden>
             <span class="game-mark">
               <img id="game-icon-art" alt="" hidden />
             </span>
-            <span class="library-game-name">Grand Theft Auto VI</span>
+            <span id="library-game-name" class="library-game-name">Your game</span>
           </button>
         </section>
 
@@ -91,8 +92,8 @@
         <section class="game-page" data-page="games" aria-labelledby="game-title">
           <div class="hero-copy">
             <h1 class="game-logo" id="game-title">
-              <img id="game-logo-art" alt="Grand Theft Auto VI" hidden />
-              <span id="game-title-text" class="game-title-text">Grand Theft Auto VI</span>
+              <img id="game-logo-art" alt="" hidden />
+              <span id="game-title-text" class="game-title-text">Your game</span>
             </h1>
             <div class="action-area">
               <button id="install-button" class="primary-button" type="button" disabled>

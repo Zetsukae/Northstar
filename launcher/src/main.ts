@@ -27,6 +27,7 @@ const closeButton = requireElement<HTMLButtonElement>("#close-button");
 const launcher = requireElement<HTMLDivElement>(".launcher");
 const sidebarToggle = requireElement<HTMLButtonElement>("#sidebar-toggle");
 const libraryGame = requireElement<HTMLButtonElement>(".library-game");
+const libraryEmpty = requireElement<HTMLParagraphElement>("#library-empty");
 const gameContextMenu = requireElement<HTMLDivElement>("#game-context-menu");
 const changePathMenuItem = requireElement<HTMLButtonElement>('[data-action="change-path"]');
 const forgetPathMenuItem = requireElement<HTMLButtonElement>('[data-action="forget-path"]');
@@ -87,8 +88,11 @@ function setState(nextState: LauncherState, detail?: string): void {
   errorMessage.hidden = nextState !== "error";
   errorMessage.textContent = nextState === "error" ? detail ?? "Something went wrong." : "";
   const hasPath = gamePath !== null;
-  // No game yet: the page is the button and its line alone.
+  // No game yet: the page is the button and its line alone, and the
+  // library says it is empty.
   document.querySelector(".game-page")?.classList.toggle("no-game", !hasPath);
+  libraryGame.hidden = !hasPath;
+  libraryEmpty.hidden = hasPath;
   pathButton.hidden = hasPath && nextState !== "checking";
   pathButton.disabled = nextState === "checking";
   pathLabel.textContent = nextState === "checking" ? "CHECKING" : "SET GAME PATH";
@@ -103,9 +107,9 @@ function setState(nextState: LauncherState, detail?: string): void {
   } else if (nextState === "ready") {
     statusLine.textContent = gamePath ?? "";
   } else if (nextState === "launching") {
-    statusLine.textContent = "Starting Grand Theft Auto VI…";
+    statusLine.textContent = "Starting the game…";
   } else if (nextState === "running") {
-    statusLine.textContent = detail ? `Running · log: ${detail}` : "Grand Theft Auto VI is running";
+    statusLine.textContent = detail ? `Running · log: ${detail}` : "The game is running";
   } else if (nextState === "error") {
     statusLine.textContent = gamePath ?? "The requested action could not be completed.";
   }
@@ -117,7 +121,21 @@ function setState(nextState: LauncherState, detail?: string): void {
 async function showGameArt(): Promise<void> {
   const art = async (which: string): Promise<string | null> =>
     invoke<string | null>("game_image", { which }).catch(() => null);
-  const [splash, logo, icon] = await Promise.all([art("splash"), art("logo"), art("icon")]);
+  const [splash, logo, icon, name] = await Promise.all([
+    art("splash"),
+    art("logo"),
+    art("icon"),
+    invoke<string | null>("game_name").catch(() => null),
+  ]);
+  // The game's name, as its own config gives it.
+  const shown = name ?? "Your game";
+  for (const id of ["#library-game-name", "#game-title-text"]) {
+    const element = document.querySelector<HTMLElement>(id);
+    if (element) {
+      element.textContent = shown;
+    }
+  }
+  document.querySelector<HTMLImageElement>("#game-logo-art")?.setAttribute("alt", shown);
   const show = (id: string, url: string | null): void => {
     const image = document.querySelector<HTMLImageElement>(id);
     if (!image) {

@@ -1,18 +1,17 @@
 # Northstar Launcher VI
 
 The desktop launcher for Northstar, by Zetsukae: a Tauri 2 application (TypeScript and
-Vite for the interface in `src`, Rust in `src-tauri`).
+Vite for the interface in `src`, Rust in `src-tauri`). It keeps the path of the game's
+executable the player chooses, starts Northstar on it with the settings chosen in the
+launcher, and shows a splash while the game loads.
 
-The interface comes from NoOneCanSeeThruTheM00n's
-[FakeGTAVILauncher](https://github.com/NoOneCanSeeThruTheM00n/FakeGTAVILauncher)
-(MIT, see `LICENSE`). Its second application, which played videos in place
-of a game, and the logic that installed and started it are removed. The
-buttons are still there and answer that the launcher is not connected to
-Northstar yet.
+The interface is based on a launcher by
+[NoOneCanSeeThruTheM00n](https://github.com/NoOneCanSeeThruTheM00n) (MIT, see `LICENSE`).
 
-It is not affiliated with, endorsed by, or connected to Rockstar Games or
-Take-Two Interactive. The names and artwork in `src/assets` belong to their
-owners and are placeholders to replace.
+The launcher ships no game's name or artwork. The game's name, logo and splash are read
+at run time from the folder of the game the player chose (its `MicrosoftGame.Config`,
+`xbs_logo_480.png`, `xbs_logo_150.png` and `xbs_splash.png`). It is not affiliated with
+or endorsed by any game's publisher.
 
 ## Run
 
