@@ -96,6 +96,86 @@ pub extern "system" fn UnregisterAppConstrainedChangeNotification(registration: 
 /// The window procedure a title window had before ours.
 const TITLE_PROC: PCWSTR = w!("victory.wndproc");
 
+/// `VICTORY_START_HIDDEN=<file>` (a launcher that shows a picture of its own
+/// while the title starts): the title's top-level windows are made out of
+/// sight, its asking to show them is put off, and they are shown when that
+/// file is there. Hidden from outside once they were there, they showed for
+/// a moment.
+mod start_hidden {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+    /// The windows kept out of sight; each shown once the file is there.
+    static WINDOWS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+    static SHOWN: AtomicBool = AtomicBool::new(false);
+
+    fn file() -> Option<&'static std::ffi::OsString> {
+        static FILE: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+        FILE.get_or_init(|| std::env::var_os("VICTORY_START_HIDDEN").filter(|file| !file.is_empty()))
+            .as_ref()
+    }
+
+    /// Whether windows are still kept out of sight.
+    pub(super) fn waiting() -> bool {
+        file().is_some() && !SHOWN.load(Ordering::Relaxed)
+    }
+
+    /// Whether `window` is one kept out of sight.
+    pub(super) fn holds(window: HWND) -> bool {
+        waiting() && WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).contains(&(window as usize))
+    }
+
+    /// `window` was made out of sight: it is shown with the others.
+    pub(super) fn keep(window: HWND) {
+        let Some(file) = file() else { return };
+        if window.is_null() {
+            return;
+        }
+        let mut windows = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+        windows.push(window as usize);
+        if windows.len() > 1 {
+            return;
+        }
+        let _ = std::thread::Builder::new().name("victory-title-shown".into()).spawn(move || {
+            while !std::path::Path::new(file).exists() {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            SHOWN.store(true, Ordering::Relaxed);
+            let windows = WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            for (n, &window) in windows.iter().enumerate() {
+                // SAFETY: the title's own windows; one it destroyed since is
+                // refused by the system.
+                unsafe {
+                    wm::ShowWindow(window as HWND, wm::SW_SHOW);
+                    if n == 0 {
+                        wm::SetForegroundWindow(window as HWND);
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// The title shows or hides a window: one kept out of sight while the title
+/// starts ([`start_hidden`]) stays so.
+pub extern "system" fn ShowWindow(hwnd: HWND, command: i32) -> i32 {
+    if command != wm::SW_HIDE && start_hidden::holds(hwnd) {
+        return 0;
+    }
+    // SAFETY: the title's own arguments, forwarded.
+    unsafe { wm::ShowWindow(hwnd, command) }
+}
+
+/// The style a new window is made with, and whether it is kept out of sight
+/// for now ([`start_hidden`]): a top-level window while the title starts.
+fn made_style(parent: HWND, style: u32) -> (u32, bool) {
+    let kept = parent.is_null() && style & wm::WS_CHILD == 0 && start_hidden::waiting();
+    (if kept { style & !wm::WS_VISIBLE } else { style }, kept)
+}
+
 pub extern "system" fn CreateWindowExW(
     ex_style: u32,
     class: PCWSTR,
@@ -111,6 +191,7 @@ pub extern "system" fn CreateWindowExW(
     param: *const c_void,
 ) -> HWND {
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let (style, kept) = made_style(parent, style);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExW(
@@ -118,6 +199,9 @@ pub extern "system" fn CreateWindowExW(
         )
     };
     hook(hwnd);
+    if kept {
+        start_hidden::keep(hwnd);
+    }
     hwnd
 }
 
@@ -137,6 +221,7 @@ pub extern "system" fn CreateWindowExA(
     param: *const c_void,
 ) -> HWND {
     let (x, y, width, height) = fit(parent, x, y, width, height);
+    let (style, kept) = made_style(parent, style);
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExA(
@@ -144,6 +229,9 @@ pub extern "system" fn CreateWindowExA(
         )
     };
     hook(hwnd);
+    if kept {
+        start_hidden::keep(hwnd);
+    }
     hwnd
 }
 
@@ -398,6 +486,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(UnregisterAppConstrainedChangeNotification),
             hle_export!(CreateWindowExW),
             hle_export!(CreateWindowExA),
+            hle_export!(ShowWindow),
         ],
     }
 }

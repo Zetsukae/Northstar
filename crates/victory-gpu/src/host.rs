@@ -9973,15 +9973,21 @@ impl Host {
 }
 
 /// A visible top-level window of this process: the one the title made, if
-/// it made one.
+/// it made one. With `VICTORY_START_HIDDEN` the title's windows are made out
+/// of sight until a launcher's picture is done: the one that carries the
+/// title's own procedure (`victory.wndproc`, set on each window the title
+/// makes) is the title's then, seen or not. Left to the visible ones, none
+/// was found and a second window was made beside the title's.
 fn title_window() -> Option<HWND> {
     extern "system" fn visit(hwnd: HWND, found: LPARAM) -> windows::core::BOOL {
         let mut process = 0;
         // SAFETY: a window handle from the enumeration; `found` is ours.
         unsafe {
             GetWindowThreadProcessId(hwnd, Some(&mut process));
+            let kept = std::env::var_os("VICTORY_START_HIDDEN").is_some_and(|file| !file.is_empty())
+                && !GetPropW(hwnd, w!("victory.wndproc")).is_invalid();
             if process == windows::Win32::System::Threading::GetCurrentProcessId()
-                && IsWindowVisible(hwnd).as_bool()
+                && (IsWindowVisible(hwnd).as_bool() || kept)
             {
                 *(found.0 as *mut Option<HWND>) = Some(hwnd);
                 return false.into();
