@@ -1,0 +1,500 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+//! The launcher's native side: it keeps the path of the game's executable
+//! the player chose, and starts Northstar (`victory run <game> --execute`)
+//! on it with the settings the project plays with. The interface comes from
+//! NoOneCanSeeThruTheM00n's FakeGTAVILauncher (MIT).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+/// The settings every run is started with (what the project's own runs
+/// use); the player's choices ([`Settings`]) add to them.
+const SETTINGS: &[(&str, &str)] = &[
+    ("VICTORY_TEXTURE_NO_WAIT", "1"),
+    ("VICTORY_RELAY", "2"),
+    ("VICTORY_WIDE_BACK", "1"),
+    ("VICTORY_CARD_REHASH_RUNS", "1"),
+    ("VICTORY_JOIN_COPIES", "1"),
+    ("VICTORY_INDIRECT_WINDOW", "1"),
+    ("VICTORY_RELAY_COPY", "1"),
+    ("VICTORY_CARD_STEPS", "2"),
+    ("VICTORY_INDIRECT_BATCH", "2"),
+    ("VICTORY_MAP_THREADS", "1"),
+    ("VICTORY_TITLE_PRIORITIES", "0"),
+    ("VICTORY_CARD_AWAKE", "1"),
+    ("VICTORY_SHOW_AFTER", "1"),
+    ("VICTORY_AMBIENT", "0.8"),
+    ("VICTORY_D3D12_DRED", "light"),
+    ("VICTORY_THIN", "1"),
+    ("VICTORY_JOIN_PARTS", "8"),
+    ("VICTORY_UPLOAD_AHEAD", "1"),
+    ("VICTORY_SIZE_OWN_HANDLE", "1"),
+    ("VICTORY_PIPELINE_BOOK", "1"),
+];
+
+/// The renderer ports, set together.
+const PORTS: &[&str] = &[
+    "VICTORY_PORT_CONSTANTS",
+    "VICTORY_PORT_DESCRIPTORS",
+    "VICTORY_PORT_CBV",
+    "VICTORY_PORT_GUARD",
+    "VICTORY_PORT_JOURNAL",
+];
+
+/// What the player chooses in the launcher's settings.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Settings {
+    /// `series-x` or `series-s`.
+    console: String,
+    /// `<width>x<height>`.
+    output: String,
+    ports: bool,
+    /// The water's screen-space ray pre-pass (`VICTORY_WATER_RAYS`).
+    water_rays: bool,
+    /// The ray-tracing structure builder (`VICTORY_BVH_BUILDER`).
+    ray_tracing: bool,
+    /// The compute pipelines of device method 0x218 (`VICTORY_FSPX`).
+    extra_compute: bool,
+    /// A cap on the copies kept of the game's memory while the PC's memory
+    /// runs short (`VICTORY_WINDOW_BUDGET_MB`).
+    memory_saver: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            console: "series-x".to_string(),
+            output: "2560x1440".to_string(),
+            ports: true,
+            water_rays: true,
+            ray_tracing: false,
+            extra_compute: false,
+            memory_saver: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Only values the launcher offers reach the command line and the
+    /// environment.
+    fn checked(mut self) -> Self {
+        let defaults = Self::default();
+        if !["series-x", "series-s"].contains(&self.console.as_str()) {
+            self.console = defaults.console;
+        }
+        if !["1920x1080", "2560x1440", "3840x2160"].contains(&self.output.as_str()) {
+            self.output = defaults.output;
+        }
+        self
+    }
+}
+
+/// The file that holds the player's settings.
+fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(path_file(app)?.with_file_name("settings.json"))
+}
+
+/// The kept settings, or the defaults where none are kept or they do not read.
+fn kept_settings(app: &AppHandle) -> Settings {
+    settings_file(app)
+        .ok()
+        .and_then(|file| fs::read_to_string(file).ok())
+        .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
+        .unwrap_or_default()
+        .checked()
+}
+
+#[tauri::command]
+fn get_settings(app: AppHandle) -> Settings {
+    kept_settings(&app)
+}
+
+#[tauri::command]
+fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
+    let file = settings_file(&app)?;
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).map_err(|error| format!("Could not create the launcher's settings folder: {error}"))?;
+    }
+    let text = serde_json::to_string_pretty(&settings.checked()).map_err(|error| error.to_string())?;
+    fs::write(file, text).map_err(|error| format!("Could not keep the settings: {error}"))
+}
+
+/// The game's process while the launcher started one.
+struct Game(Mutex<Option<Child>>);
+
+/// The window shown over the game's own while it starts.
+const SPLASH: &str = "splash";
+/// What Northstar's log says once the title draws its first real scene (the
+/// screen that asks for a button): until then its window is black.
+const FIRST_SCENE: &str = "host mesh shader support";
+/// How long the start is taken to last before one was timed, in seconds.
+const START_SECONDS: f64 = 45.0;
+/// The window goes after this long whatever the log says.
+const START_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The file that keeps how long the last start took.
+fn start_file(app: &AppHandle) -> Option<PathBuf> {
+    path_file(app).ok().map(|file| file.with_file_name("start-seconds.txt"))
+}
+
+/// Shows the splash window and follows the game's start in `log`: the
+/// percentage is the time passed against how long the last start took (99 at
+/// most until the first scene is there), and the window closes at the first
+/// scene, when the game is gone, or after [`START_LIMIT`]. Northstar keeps
+/// the game's window out of sight until the file `shown` is written.
+fn show_start(app: &AppHandle, log: PathBuf, shown: PathBuf) {
+    if let Some(old) = app.get_webview_window(SPLASH) {
+        let _ = old.close();
+    }
+    let window = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("splash.html".into()))
+        .title("Northstar Launcher VI")
+        .decorations(false)
+        // A floating window, 16:9 as the image is, in the middle of the screen.
+        .inner_size(960.0, 540.0)
+        .center()
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .build();
+    let Ok(window) = window else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        use std::io::{Read, Seek, SeekFrom};
+        let expected = start_file(&app)
+            .and_then(|file| fs::read_to_string(file).ok())
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .filter(|seconds| (5.0..600.0).contains(seconds))
+            .unwrap_or(START_SECONDS);
+        let began = std::time::Instant::now();
+        let (mut read, mut tail) = (0u64, String::new());
+        let mut there = false;
+        while began.elapsed() < START_LIMIT {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            // What the log gained since the last look (a marker may lie
+            // across two reads: the end of the last one is kept).
+            if let Ok(mut file) = fs::File::open(&log)
+                && file.seek(SeekFrom::Start(read)).is_ok()
+            {
+                let mut bytes = Vec::new();
+                if let Ok(n) = file.read_to_end(&mut bytes) {
+                    read += n as u64;
+                    tail.push_str(&String::from_utf8_lossy(&bytes));
+                    if tail.contains(FIRST_SCENE) {
+                        there = true;
+                        break;
+                    }
+                    let keep = tail.len().saturating_sub(FIRST_SCENE.len());
+                    let keep = (keep..=tail.len()).find(|&at| tail.is_char_boundary(at)).unwrap_or(tail.len());
+                    tail.drain(..keep);
+                }
+            }
+            let gone = app
+                .state::<Game>()
+                .0
+                .lock()
+                .map(|mut game| !running(&mut game))
+                .unwrap_or(true);
+            if gone {
+                break;
+            }
+            let percent = (began.elapsed().as_secs_f64() / expected * 100.0).min(99.0);
+            let _ = window.emit("loading-progress", percent);
+        }
+        if there {
+            let _ = window.emit("loading-progress", 100.0);
+            if let Some(file) = start_file(&app) {
+                let _ = fs::write(file, format!("{:.1}", began.elapsed().as_secs_f64()));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+        // Northstar keeps the game's window out of sight until this file
+        // is there (`VICTORY_START_HIDDEN`).
+        let _ = fs::write(&shown, b"");
+        let _ = window.close();
+    });
+}
+
+/// The file that holds the chosen path of the game's executable.
+fn path_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|error| format!("Could not find the launcher's settings folder: {error}"))?;
+    Ok(dir.join("game-path.txt"))
+}
+
+/// The chosen path, if one is kept and the file is still there.
+fn kept_path(app: &AppHandle) -> Result<Option<PathBuf>, String> {
+    let Ok(text) = fs::read_to_string(path_file(app)?) else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(text.trim());
+    Ok(path.is_file().then_some(path))
+}
+
+/// Northstar's executable: `NORTHSTAR_VICTORY`, else `victory.exe` beside
+/// the launcher, else the repository's own build (a launcher run from it).
+fn victory() -> Result<PathBuf, String> {
+    let name = if cfg!(target_os = "windows") { "victory.exe" } else { "victory" };
+    let mut places = Vec::new();
+    if let Some(path) = std::env::var_os("NORTHSTAR_VICTORY") {
+        places.push(PathBuf::from(path));
+    }
+    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+        places.push(dir.join(name));
+    }
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    for profile in ["diag", "release"] {
+        places.push(repository.join("target").join(profile).join(name));
+    }
+    places
+        .into_iter()
+        .find(|path| path.is_file())
+        .ok_or_else(|| format!("Northstar's executable ({name}) was not found beside the launcher or in the repository's build folder."))
+}
+
+#[tauri::command]
+fn get_game_path(app: AppHandle) -> Result<Option<String>, String> {
+    Ok(kept_path(&app)?.map(|path| path.display().to_string()))
+}
+
+#[tauri::command]
+fn set_game_path(app: AppHandle, path: String) -> Result<String, String> {
+    let path = PathBuf::from(path);
+    if !path.is_file() {
+        return Err(format!("There is no file at {}.", path.display()));
+    }
+    let file = path_file(&app)?;
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).map_err(|error| format!("Could not create the launcher's settings folder: {error}"))?;
+    }
+    fs::write(&file, path.display().to_string()).map_err(|error| format!("Could not keep the game path: {error}"))?;
+    Ok(path.display().to_string())
+}
+
+/// The pictures the launcher shows are the game's own, read from the folder
+/// of the game the player chose: nothing of the game's publisher ships with
+/// the launcher. `which` is `splash`, `logo` or `icon`.
+const GAME_IMAGES: [(&str, &str); 3] = [("splash", "xbs_splash.png"), ("logo", "xbs_logo_480.png"), ("icon", "xbs_logo_150.png")];
+
+/// The game's picture `which` as a `data:` URL, or `None` when no game path
+/// is set or the game's folder does not have it.
+#[tauri::command]
+fn game_image(app: AppHandle, which: String) -> Result<Option<String>, String> {
+    let Some(&(_, name)) = GAME_IMAGES.iter().find(|(key, _)| *key == which) else {
+        return Err(format!("No game picture is called {which}."));
+    };
+    let Some(executable) = kept_path(&app)? else { return Ok(None) };
+    let Some(folder) = executable.parent() else { return Ok(None) };
+    match fs::read(folder.join(name)) {
+        Ok(bytes) => Ok(Some(format!("data:image/png;base64,{}", base64(&bytes)))),
+        Err(_) => Ok(None),
+    }
+}
+
+/// Standard base64, with padding.
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+fn forget_game_path(app: AppHandle) -> Result<(), String> {
+    match fs::remove_file(path_file(&app)?) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Could not forget the game path: {error}")),
+    }
+}
+
+/// Whether the game the launcher started is still running.
+fn running(game: &mut Option<Child>) -> bool {
+    let over = match game {
+        Some(child) => !matches!(child.try_wait(), Ok(None)),
+        None => return false,
+    };
+    if over {
+        *game = None;
+    }
+    !over
+}
+
+#[tauri::command]
+// (Asynchronous: on Windows a window made from a synchronous command hangs.)
+async fn play_game(app: AppHandle, game: State<'_, Game>) -> Result<String, String> {
+    let mut game = game.0.lock().map_err(|_| "Could not access the game's state.".to_string())?;
+    if running(&mut game) {
+        return Err("The game is already running.".to_string());
+    }
+    let executable = kept_path(&app)?.ok_or_else(|| "Choose the game's executable first.".to_string())?;
+    let victory = victory()?;
+    // Its output goes to a log beside Northstar's own files.
+    let logs = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("Could not find the folder for logs: {error}"))?;
+    fs::create_dir_all(&logs).map_err(|error| format!("Could not create the folder for logs: {error}"))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let log = logs.join(format!("play-{stamp}.log"));
+    let output = fs::File::create(&log).map_err(|error| format!("Could not create the log: {error}"))?;
+    let errors = output.try_clone().map_err(|error| format!("Could not create the log: {error}"))?;
+    let settings = kept_settings(&app);
+    let mut command = Command::new(&victory);
+    command
+        .arg("run")
+        .arg(&executable)
+        .args(["--execute", "--console", settings.console.as_str()])
+        .stdin(Stdio::null())
+        .stdout(output)
+        .stderr(errors);
+    // Only these settings: what the launcher's own environment holds of
+    // Northstar's switches is left out.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("VICTORY_") {
+            command.env_remove(name);
+        }
+    }
+    command.envs(SETTINGS.iter().copied());
+    // Its window stays out of sight until the splash is done.
+    let shown = log.with_extension("shown");
+    let _ = fs::remove_file(&shown);
+    command.env("VICTORY_START_HIDDEN", &shown);
+    // Over the whole screen; F11 in the game's window changes that.
+    command.env("VICTORY_FULLSCREEN", "1");
+    command.env("VICTORY_OUTPUT", &settings.output);
+    if settings.ports {
+        command.envs(PORTS.iter().map(|name| (*name, "1")));
+    }
+    if settings.water_rays {
+        command.env("VICTORY_WATER_RAYS", "1");
+    }
+    if settings.ray_tracing {
+        command.env("VICTORY_BVH_BUILDER", "1");
+    }
+    if settings.extra_compute {
+        command.env("VICTORY_FSPX", "1");
+    }
+    if settings.memory_saver {
+        command.env("VICTORY_WINDOW_BUDGET_MB", "1536");
+    }
+    if let Some(dir) = victory.parent() {
+        command.current_dir(dir);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let child = command.spawn().map_err(|error| format!("Could not start Northstar: {error}"))?;
+    *game = Some(child);
+    drop(game);
+    // The launcher steps aside while the game runs.
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.minimize();
+    }
+    show_start(&app, log.clone(), shown);
+    Ok(log.display().to_string())
+}
+
+#[tauri::command]
+fn get_game_running(game: State<'_, Game>) -> Result<bool, String> {
+    let mut game = game.0.lock().map_err(|_| "Could not access the game's state.".to_string())?;
+    Ok(running(&mut game))
+}
+
+#[tauri::command]
+fn close_game(game: State<'_, Game>) -> Result<(), String> {
+    let mut game = game.0.lock().map_err(|_| "Could not access the game's state.".to_string())?;
+    if let Some(mut child) = game.take() {
+        child.kill().map_err(|error| format!("Could not close the game: {error}"))?;
+        let _ = child.wait();
+    }
+    Ok(())
+}
+
+/// Closing the launcher's own window ends the application, the splash
+/// window with it.
+fn main_closed(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+        if let Some(splash) = window.app_handle().get_webview_window(SPLASH) {
+            let _ = splash.close();
+        }
+    }
+}
+
+/// Opens `target` (a folder or a page) with the system's own handler.
+fn open(target: &std::ffi::OsStr) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let opened = Command::new("explorer.exe").arg(target).spawn();
+    #[cfg(not(target_os = "windows"))]
+    let opened = Command::new("xdg-open").arg(target).spawn();
+    opened.map(drop).map_err(|error| format!("Could not open it: {error}"))
+}
+
+#[tauri::command]
+fn open_game_folder(app: AppHandle) -> Result<(), String> {
+    let executable = kept_path(&app)?.ok_or_else(|| "Choose the game's executable first.".to_string())?;
+    let folder = executable.parent().ok_or_else(|| "The game path has no folder.".to_string())?;
+    open(folder.as_os_str())
+}
+
+/// Opens the Northstar Tavern invite.
+#[tauri::command]
+fn open_tavern() -> Result<(), String> {
+    open(std::ffi::OsStr::new("https://tav.gg/invite/northstar"))
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Game(Mutex::new(None)))
+        .on_window_event(main_closed)
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            set_settings,
+            get_game_path,
+            set_game_path,
+            forget_game_path,
+            game_image,
+            play_game,
+            get_game_running,
+            close_game,
+            open_game_folder,
+            open_tavern
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running the launcher");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_pads_as_the_standard_says() {
+        assert_eq!(super::base64(b"Man"), "TWFu");
+        assert_eq!(super::base64(b"Ma"), "TWE=");
+        assert_eq!(super::base64(b"M"), "TQ==");
+        assert_eq!(super::base64(b""), "");
+        assert_eq!(super::base64(&[0xff, 0xfe, 0xfd, 0xfc]), "//79/A==");
+    }
+}
