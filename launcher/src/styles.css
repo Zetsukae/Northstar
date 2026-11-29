@@ -549,6 +549,20 @@ button {
   color: #ffd0c7;
 }
 
+/* No game path yet: only the button that sets it, and its line. */
+.game-page.no-game {
+  grid-template-columns: 1fr;
+}
+
+.game-page.no-game .game-logo,
+.game-page.no-game .feature-card {
+  display: none;
+}
+
+.game-page.no-game .action-area {
+  margin-left: 0;
+}
+
 .feature-card {
   position: relative;
   width: 100%;

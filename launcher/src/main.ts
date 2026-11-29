@@ -87,6 +87,8 @@ function setState(nextState: LauncherState, detail?: string): void {
   errorMessage.hidden = nextState !== "error";
   errorMessage.textContent = nextState === "error" ? detail ?? "Something went wrong." : "";
   const hasPath = gamePath !== null;
+  // No game yet: the page is the button and its line alone.
+  document.querySelector(".game-page")?.classList.toggle("no-game", !hasPath);
   pathButton.hidden = hasPath && nextState !== "checking";
   pathButton.disabled = nextState === "checking";
   pathLabel.textContent = nextState === "checking" ? "CHECKING" : "SET GAME PATH";
