@@ -113,7 +113,8 @@ jobs:
           $exe = "out/$name"
           Copy-Item -LiteralPath $built $exe
           $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $name" | Set-Content "$exe.sha256" -Encoding ascii
+          # One line ending in LF, as `sha256sum -c` reads it.
+          [IO.File]::WriteAllText("$PWD/$exe.sha256", "$hash  $name`n")
           "path=$exe" >> $env:GITHUB_OUTPUT
           Write-Host "$name  SHA-256 $hash"
 
