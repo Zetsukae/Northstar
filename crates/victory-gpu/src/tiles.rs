@@ -1471,6 +1471,159 @@ void look() {
         );
     }
 
+    /// Whether a buffer without memory of its own can take 64 KiB tiles of
+    /// a heap in the PC's memory that the CPU writes through a buffer placed
+    /// in the same heap, and the card reads what the CPU wrote through the
+    /// reserved buffer. Windows of title memory made so would take memory
+    /// only for the pages ever copied, and one copy of a byte could serve
+    /// every window over it. On the software adapter by default; on the card
+    /// with `VICTORY_TILES_TEST_CARD=1` (run it by name with --ignored
+    /// --nocapture).
+    #[test]
+    #[ignore = "a probe: run it by name with --ignored --nocapture"]
+    fn a_reserved_buffer_takes_tiles_the_cpu_writes() {
+        let Some(mut rig) = Rig::new() else {
+            eprintln!("no adapter with tiled resources of tier 2, or no debug layer for a run on the card; skipped");
+            return;
+        };
+        const TILE: u64 = 64 << 10;
+        rig.step = "a heap in the PC's memory";
+        let heap_desc = D3D12_HEAP_DESC {
+            SizeInBytes: 2 * TILE,
+            Properties: D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_CUSTOM,
+                CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
+                MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+                ..Default::default()
+            },
+            Alignment: TILE,
+            Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        };
+        let mut heap: Option<ID3D12Heap> = None;
+        // SAFETY: plain creation.
+        let made = unsafe { rig.device.CreateHeap(&raw const heap_desc, &mut heap) };
+        rig.check("the heap made");
+        made.expect("a heap in the PC's memory");
+        let heap = heap.unwrap();
+        let buffer_desc = |bytes: u64, flags: D3D12_RESOURCE_FLAGS| D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: bytes,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            Flags: flags,
+            ..Default::default()
+        };
+        // The CPU's side: a buffer over the whole heap, mapped.
+        rig.step = "a buffer placed in the heap, mapped";
+        let mut cpu: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation of a buffer over the heap.
+        let made = unsafe {
+            rig.device.CreatePlacedResource(
+                &heap,
+                0,
+                &buffer_desc(2 * TILE, D3D12_RESOURCE_FLAG_NONE),
+                D3D12_RESOURCE_STATE_COMMON,
+                None,
+                &mut cpu,
+            )
+        };
+        rig.check("the placed buffer made");
+        made.expect("a buffer placed in the heap");
+        let cpu = cpu.unwrap();
+        let mut data = std::ptr::null_mut();
+        // SAFETY: a CPU-visible buffer of 2 tiles.
+        unsafe { cpu.Map(0, None, Some(&mut data)).unwrap() };
+        let data = data.cast::<u32>();
+        let words = (TILE / 4) as usize;
+        for i in 0..2 * words {
+            // SAFETY: inside the mapping.
+            unsafe { data.add(i).write(0xC0DE_0000 ^ i as u32) };
+        }
+        // The card's side: 16 tiles without memory; tiles 3 and 9 given the
+        // heap's two.
+        rig.step = "a reserved buffer given tiles of the heap";
+        let mut reserved: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation.
+        let made = unsafe {
+            rig.device.CreateReservedResource(
+                &buffer_desc(16 * TILE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                D3D12_RESOURCE_STATE_COMMON,
+                None,
+                &mut reserved,
+            )
+        };
+        rig.check("the reserved buffer made");
+        made.expect("a reserved buffer");
+        let reserved = reserved.unwrap();
+        for (tile, heap_tile) in [(3u32, 0u32), (9, 1)] {
+            let at = D3D12_TILED_RESOURCE_COORDINATE { X: tile, Y: 0, Z: 0, Subresource: 0 };
+            let size = D3D12_TILE_REGION_SIZE { NumTiles: 1, UseBox: false.into(), Width: 1, Height: 1, Depth: 1 };
+            let flags = D3D12_TILE_RANGE_FLAG_NONE;
+            let count = 1u32;
+            // SAFETY: a live reserved buffer and heap; one region of one tile.
+            unsafe {
+                rig.queue.UpdateTileMappings(
+                    &reserved,
+                    1,
+                    Some(&raw const at),
+                    Some(&raw const size),
+                    &heap,
+                    1,
+                    Some(&raw const flags),
+                    Some(&raw const heap_tile),
+                    Some(&raw const count),
+                    D3D12_TILE_MAPPING_FLAG_NONE,
+                );
+            }
+            rig.check("a tile given");
+        }
+        // The card copies both tiles out of the reserved buffer.
+        rig.step = "the card reads the tiles";
+        let back = rig.buffer(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, 2 * TILE);
+        rig.run(|list| {
+            // SAFETY: live buffers; the reserved one's copied tiles have memory.
+            unsafe {
+                list.CopyBufferRegion(&back, 0, &reserved, 3 * TILE, TILE);
+                list.CopyBufferRegion(&back, TILE, &reserved, 9 * TILE, TILE);
+            }
+        });
+        let mut got = std::ptr::null_mut();
+        // SAFETY: the readback buffer, after the copy ran.
+        let got: Vec<u32> = unsafe {
+            back.Map(0, None, Some(&mut got)).unwrap();
+            let got = std::slice::from_raw_parts(got.cast::<u32>(), 2 * words).to_vec();
+            back.Unmap(0, None);
+            got
+        };
+        let want: Vec<u32> = (0..2 * words).map(|i| 0xC0DE_0000 ^ i as u32).collect();
+        assert!(got == want, "the card read other bytes than the CPU wrote (first: {:#x} against {:#x})", got[0], want[0]);
+        // And the CPU sees what the card writes through the reserved buffer.
+        rig.step = "the card writes a tile";
+        let source = rig.buffer(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ, 256);
+        let mut at = std::ptr::null_mut();
+        // SAFETY: an upload buffer of 256 bytes.
+        unsafe {
+            source.Map(0, None, Some(&mut at)).unwrap();
+            at.cast::<u32>().write(0xFEED_F00D);
+            source.Unmap(0, None);
+        }
+        rig.run(|list| {
+            let barrier = transition(&reserved, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+            // SAFETY: live buffers in the states named.
+            unsafe {
+                list.ResourceBarrier(&[barrier]);
+                list.CopyBufferRegion(&reserved, 9 * TILE, &source, 0, 256);
+            }
+        });
+        // SAFETY: inside the mapping; the copy ran.
+        let first = unsafe { data.add(words).read_volatile() };
+        assert_eq!(first, 0xFEED_F00D, "the CPU does not see what the card wrote into the heap");
+        eprintln!("a reserved buffer reads and writes tiles of a heap in the PC's memory that the CPU maps: works");
+    }
+
     #[test]
     fn floor_saturates_instead_of_wrapping() {
         assert_eq!(parse_floor(None), 1 << 20);
