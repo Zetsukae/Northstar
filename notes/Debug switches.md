@@ -240,3 +240,10 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   shaders' writes back to title memory 18.4 ms (10.5 MB) and copies up
   10.8 ms. The copy-back is the largest single cost of a frame: what the
   shaders write, marked by pages, would copy back only that.
+- Copies compared on the card from 1 MiB on 16 GB cards (runs cardA/cardB,
+  standing in the world, FSR Performance): the buffers shaders write most
+  are 2-2.5 MiB, under the old 4 MiB line, and were compared on the CPU
+  several times a frame. With `VICTORY_CARD_BUFFERS_MIN_MB=1`: 43.5 ->
+  37.5 ms a frame (frames per 5 s 110-124 -> 134-140), copying back
+  19.4 -> 13.6 ms, preparing 33.8 -> 25.4 ms, the card's memory the same.
+  Now the default for budgets between 12 and 20 GiB.
