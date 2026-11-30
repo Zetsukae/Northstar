@@ -34,9 +34,13 @@
 //! (`ffx_api.h`, `ffx_api_types.h`, `ffx_framegeneration.h`,
 //! `ffx_api_framegeneration_dx12.h`), written here for our use.
 //!
-//! shortcut: the generated frame is made from the whole picture, the
-//! title's interface with it (no picture without it is given): text and
-//! the map may smear while the view moves.
+//! The title's interface: the title lays its whole interface over the
+//! finished picture in one draw (pixel shader `default_ps_tex` of its UI
+//! renderer, `sga_dr_vs_pos_color_tex`, into the display-sized target).
+//! Right before that draw the target is copied ([`hudless`]): the picture
+//! without the interface, which the generation is given so that it keeps
+//! the interface as drawn instead of making it between frames (the map
+//! and text smeared otherwise).
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
@@ -61,6 +65,7 @@ const CREATE_FRAMEGENERATION: u64 = 0x0002_0001;
 const CONFIGURE_FRAMEGENERATION: u64 = 0x0002_0002;
 const PREPARE_V2: u64 = 0x0002_000c;
 const GET_VERSIONS: u64 = 4;
+const CREATE_HUDLESS: u64 = 0x0002_0009;
 const OVERRIDE_VERSION: u64 = 5;
 /// The FidelityFX state of a compute read.
 const FFX_COMPUTE_READ: u32 = 1 << 2;
@@ -119,6 +124,12 @@ struct GetVersions {
 struct OverrideVersion {
     header: Header,
     id: u64,
+}
+
+#[repr(C)]
+struct CreateHudless {
+    header: Header,
+    format: u32,
 }
 
 #[repr(C)]
@@ -224,9 +235,12 @@ struct State {
     fenced: u64,
     /// The copies of depth and motion vectors, in turn ([`hold`]).
     held: [Option<Held>; HELD],
+    /// The pictures without the interface, one per texture presented.
+    hudless: Vec<Hudless>,
     next_held: usize,
-    /// Display size and format of the swap chain.
+    /// Display size and format of the swap chain (the format FidelityFX's).
     display: [u32; 2],
+    surface: u32,
 }
 
 // SAFETY: the contexts and the swap chain are used under the lock only.
@@ -352,8 +366,9 @@ fn make(
         },
         device: device.as_raw(),
     };
+    let mut hudless = CreateHudless { header: Header { kind: CREATE_HUDLESS, next: &raw mut backend.header }, format: surface };
     let mut create = CreateFrameGeneration {
-        header: Header { kind: CREATE_FRAMEGENERATION, next: &raw mut backend.header },
+        header: Header { kind: CREATE_FRAMEGENERATION, next: &raw mut hudless.header },
         flags: ASYNC_WORKLOADS | DEPTH_INVERTED,
         display,
         max_render: display,
@@ -392,8 +407,10 @@ fn make(
         fence,
         fenced: 0,
         held: [const { None }; HELD],
+        hudless: Vec::new(),
         next_held: 0,
         display,
+        surface,
     })
 }
 
@@ -448,6 +465,15 @@ struct Held {
     depth_desc: [u32; 8],
     motion_desc: [u32; 8],
     frame: Option<Frame>,
+}
+
+/// A picture without the interface ([`hudless`]), by the texture it was
+/// copied from (the one that is then presented): the copy, and whether it
+/// is of the frame not presented yet.
+struct Hudless {
+    from: usize,
+    copy: ID3D12Resource,
+    fresh: bool,
 }
 
 /// What the title's upscaling knows of a frame, for the generation.
@@ -576,6 +602,65 @@ pub(crate) fn hold(
     }))
 }
 
+/// The title's interface draw's pixel shader (see the module's note).
+pub(crate) const INTERFACE_PIXEL_SHADER: &str = "a78d088fa55aa495";
+
+/// Right before the title's interface draw into `target` (a host texture in
+/// the render-target state, recorded on `commands`): the picture without
+/// the interface, copied, for the present of `target`. Paired by the
+/// texture, not by the frame last upscaled: the title records its lists on
+/// several threads, and the interface of one frame came after the next
+/// frame's upscaling (one frame in eight went without, and the interface
+/// flickered). Nothing unless frame generation runs and `target` is the
+/// display's size and format.
+pub(crate) fn hudless(commands: &ID3D12GraphicsCommandList, target: &ID3D12Resource) {
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(s) = state.as_mut() else {
+        return;
+    };
+    // SAFETY: a plain query of a live texture.
+    let desc = unsafe { target.GetDesc() };
+    if [desc.Width as u32, desc.Height] != s.display || surface_format(desc.Format) != Some(s.surface) {
+        return;
+    }
+    let from = target.as_raw() as usize;
+    let at = match s.hudless.iter().position(|h| h.from == from) {
+        Some(at) => at,
+        None => {
+            let Some(copy) = copy_of(&s.device, target) else {
+                return;
+            };
+            // A few textures are presented in turn; more would be a leak.
+            if s.hudless.len() >= 8 {
+                s.hudless.remove(0);
+            }
+            s.hudless.push(Hudless { from, copy, fresh: false });
+            s.hudless.len() - 1
+        }
+    };
+    let h = &mut s.hudless[at];
+    if h.fresh {
+        // Already copied for this frame (a second interface draw).
+        return;
+    }
+    let t = crate::host::transition;
+    let (rt, src, dst, read) = (
+        D3D12_RESOURCE_STATE_RENDER_TARGET,
+        D3D12_RESOURCE_STATE_COPY_SOURCE,
+        D3D12_RESOURCE_STATE_COPY_DEST,
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+    );
+    // SAFETY: an open host list; the target is bound as a render target
+    // (so in that state) and goes back to it.
+    unsafe {
+        commands.ResourceBarrier(&[t(target, rt, src), t(&h.copy, read, dst)]);
+        commands.CopyResource(&h.copy, target);
+        commands.ResourceBarrier(&[t(target, src, rt), t(&h.copy, dst, read)]);
+    }
+    h.fresh = true;
+    COUNTS[5].fetch_add(1, Ordering::Relaxed);
+}
+
 /// Records and runs, on our queue, the generation's preparation from the
 /// held copy last submitted; the frame's number, or `None` if there is none.
 fn prepare_held(s: &mut State) -> Option<u64> {
@@ -653,7 +738,7 @@ static DISPATCH: std::sync::OnceLock<Dispatch> = std::sync::OnceLock::new();
 /// Counted since the start: presents configured with generation on, and
 /// off; preparations recorded; generations the swap chain asked for, and
 /// those refused (for the log line and the frame counter).
-static COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 /// The swap chain's call for the generation of a frame: our context's.
 extern "C" fn generate(params: *mut DispatchFrameGeneration, context: *mut c_void) -> u32 {
@@ -715,7 +800,7 @@ pub fn generated_share() -> Option<f64> {
 /// Configures the frame generation for the frame about to be presented:
 /// on if its preparation was recorded, off otherwise (a frame without the
 /// title's upscaling: menus, loading).
-pub(crate) fn before_present() {
+pub(crate) fn before_present(presented: &ID3D12Resource) {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(s) = state.as_mut() else {
         return;
@@ -723,6 +808,18 @@ pub(crate) fn before_present() {
     let next = prepare_held(s);
     let enabled = next.is_some();
     let frame = next.unwrap_or(s.configured);
+    // The picture without the interface copied from the texture shown now.
+    let from = presented.as_raw() as usize;
+    let hudless = s.hudless.iter_mut().find(|h| h.from == from && h.fresh).map(|h| {
+        h.fresh = false;
+        h.copy.clone()
+    });
+    let hudless_resource = hudless.as_ref().map_or(NO_RESOURCE, |h| {
+        // SAFETY: a plain query of a live texture.
+        let d = unsafe { h.GetDesc() };
+        // A 2D texture (FidelityFX type 2) of the display's format and size.
+        Resource { resource: h.as_raw(), description: [2, s.surface, d.Width as u32, d.Height, 1, 1, 0, 0], state: FFX_COMPUTE_READ }
+    });
     let mut configure = Configure {
         header: Header { kind: CONFIGURE_FRAMEGENERATION, next: null_mut() },
         swap_chain: s.swap_chain,
@@ -732,7 +829,7 @@ pub(crate) fn before_present() {
         generate_context: (&raw mut *s.context).cast(),
         enabled,
         allow_async: true,
-        hudless: NO_RESOURCE,
+        hudless: hudless_resource,
         // Diagnostics: `VICTORY_FRAMEGEN_DEBUG=1` draws AMD's debug view
         // (the inputs it was given) into the frames it makes.
         flags: if debug_view() { DRAW_DEBUG_VIEW } else { 0 },
@@ -751,15 +848,16 @@ pub(crate) fn before_present() {
     let _ = &s.swap_context;
     COUNTS[if enabled { 0 } else { 1 }].fetch_add(1, Ordering::Relaxed);
     // Every 5 s: what ran.
-    static LOGGED: Mutex<Option<(std::time::Instant, [u64; 5])>> = Mutex::new(None);
+    static LOGGED: Mutex<Option<(std::time::Instant, [u64; 6])>> = Mutex::new(None);
     let now = COUNTS.each_ref().map(|c| c.load(Ordering::Relaxed));
     let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = &hudless;
     let (at, before) = logged.get_or_insert((std::time::Instant::now(), now));
     if at.elapsed() >= std::time::Duration::from_secs(5) {
         let d: Vec<u64> = now.iter().zip(before.iter()).map(|(a, b)| a - b).collect();
         tracing::info!(
-            "frame generation in 5 s: {} presents with it on, {} off, {} preparations, {} frames generated, {} generations refused; copies waiting at a present {:.2}",
-            d[0], d[1], d[2], d[3], d[4],
+            "frame generation in 5 s: {} presents with it on, {} off, {} preparations, {} frames generated, {} generations refused, {} pictures without the interface; copies waiting at a present {:.2}",
+            d[0], d[1], d[2], d[3], d[4], d[5],
             WAITING[0].swap(0, Ordering::Relaxed) as f64 / WAITING[1].swap(0, Ordering::Relaxed).max(1) as f64
         );
         *logged = Some((std::time::Instant::now(), now));
