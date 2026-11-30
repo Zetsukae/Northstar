@@ -2,11 +2,14 @@ name: Release launcher
 
 # Builds the launcher's installer when a release is published, gives it the
 # release tag's version, attests where it was built, and attaches it to the
-# release. A tag v0.1.0 gives "Northstar Launcher_0.1.0_x64-setup.exe".
+# release. A tag v0.1.0 gives "Northstar-Launcher_0.1.0_x64-setup.exe". The
+# installer carries Northstar itself (victory.exe, the release build, from
+# the same tag) beside the launcher, which looks for it there: a launcher
+# built here cannot find a repository's build folder on a player's PC.
 #
 # The attestation (Sigstore, through GitHub) proves the installer was built
 # by this workflow from this repository at that tag, not on someone's PC:
-#   gh attestation verify "Northstar Launcher_0.1.0_x64-setup.exe" --repo Zetsukae/Northstar
+#   gh attestation verify Northstar-Launcher_0.1.0_x64-setup.exe --repo Zetsukae/Northstar
 # (Attestations need a public repository, or GitHub Enterprise Cloud for a
 # private one.)
 
@@ -57,6 +60,13 @@ jobs:
           foreach ($file in 'launcher/src-tauri/tauri.conf.json', 'launcher/package.json') {
             $json = Get-Content $file -Raw | ConvertFrom-Json
             $json.version = $version
+            if ($file -like '*tauri.conf.json') {
+              # Northstar itself, installed beside the launcher (only in
+              # releases: a launcher built from a checkout uses the
+              # checkout's own builds).
+              $json.bundle | Add-Member -NotePropertyName resources -Force `
+                -NotePropertyValue @{ '../../target/release/victory.exe' = 'victory.exe' }
+            }
             $json | ConvertTo-Json -Depth 64 | Set-Content $file -Encoding utf8
           }
           Write-Host "Building the launcher $version for $env:TAG"
@@ -72,7 +82,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: launcher/src-tauri
+          workspaces: |
+            . -> target
+            launcher/src-tauri -> target
+
+      - name: Build Northstar (victory.exe)
+        run: cargo build --release -p victory --locked
 
       - name: Install the launcher's packages
         working-directory: launcher
@@ -82,17 +97,22 @@ jobs:
         working-directory: launcher
         run: npx tauri build --bundles nsis -- --locked
 
-      - name: Find the installer and its checksum
+      - name: Name the installer and take its checksum
         id: installer
         shell: pwsh
         run: |
-          $exe = "launcher/src-tauri/target/release/bundle/nsis/Northstar Launcher_$($env:VERSION)_x64-setup.exe"
-          if (-not (Test-Path -LiteralPath $exe)) {
+          $built = "launcher/src-tauri/target/release/bundle/nsis/Northstar Launcher_$($env:VERSION)_x64-setup.exe"
+          if (-not (Test-Path -LiteralPath $built)) {
             Get-ChildItem launcher/src-tauri/target/release/bundle/nsis | Format-Table Name, Length
-            throw "No installer at $exe."
+            throw "No installer at $built."
           }
+          # A name without spaces: GitHub turns a space in a release file's
+          # name into a dot, and the checksum file must name what is there.
+          New-Item -ItemType Directory -Force out | Out-Null
+          $name = "Northstar-Launcher_$($env:VERSION)_x64-setup.exe"
+          $exe = "out/$name"
+          Copy-Item -LiteralPath $built $exe
           $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          $name = Split-Path $exe -Leaf
           "$hash  $name" | Set-Content "$exe.sha256" -Encoding ascii
           "path=$exe" >> $env:GITHUB_OUTPUT
           Write-Host "$name  SHA-256 $hash"
