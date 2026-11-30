@@ -15,3 +15,11 @@
 - Commit on the working branch; push or open PRs only when asked.
 
 See also [[Debug switches]], [[Home]].
+
+## Branches (since 2026-11-30)
+
+- `development`: day-to-day work; every change is committed and pushed
+  there.
+- `main`: what is ready. It moves only through a pull request from
+  `development`, merged when the owner says so.
+- Outside fixes: pull requests against `development`.
