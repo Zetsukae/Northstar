@@ -131,7 +131,14 @@ fn choose(threads: &mut HashMap<u32, Thread>, chosen: &mut Vec<u32>) {
         });
     }
     let mut ran: Vec<(u64, u32)> = Vec::new();
-    for (&id, t) in threads.iter_mut().filter(|(_, t)| !t.handle.is_null()) {
+    // `VICTORY_PROFILE_OURS=1`: only our own threads (`victory-*`), whose
+    // code unwinds safely (the title's, stopped at the wrong moment, made
+    // the unwinder fault).
+    let ours = std::env::var_os("VICTORY_PROFILE_OURS").is_some_and(|v| v == "1");
+    for (&id, t) in threads
+        .iter_mut()
+        .filter(|(_, t)| !t.handle.is_null() && (!ours || t.name.starts_with("victory-")))
+    {
         t.now = cpu(t.handle);
         ran.push((t.now - t.last, id));
         t.last = t.now;

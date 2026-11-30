@@ -172,11 +172,31 @@ pub(crate) fn frames_of(thread: HANDLE) -> (Vec<u64>, (i32, i32, usize)) {
     // the unwinder's own.
     unsafe {
         if GetThreadContext(thread, &mut context.0) != 0 {
-            unwind_into(context.0, low, high, &mut frames);
+            if leaf_only() {
+                // Where the thread is, and the word on top of its stack
+                // (often the return address of a leaf function): no
+                // unwinding, which a thread stopped at the wrong moment
+                // could make read garbage and fault (2026-11-30: the
+                // profiler's first round took the process down).
+                frames.push(context.0.Rip);
+                let rsp = context.0.Rsp;
+                if rsp >= low as u64 && rsp + 8 <= high as u64 {
+                    frames.push((rsp as *const u64).read());
+                }
+            } else {
+                unwind_into(context.0, low, high, &mut frames);
+            }
         }
         ResumeThread(thread);
     }
     (frames, (info.priority, info.base_priority, info.affinity))
+}
+
+/// `VICTORY_PROFILE_LEAF=1`: [`frames_of`] takes only where a thread is and
+/// the word on top of its stack, not its frames.
+fn leaf_only() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PROFILE_LEAF").is_some_and(|v| v == "1"))
 }
 
 pub(crate) fn start_of(thread: HANDLE) -> usize {

@@ -14,6 +14,20 @@ started from a script that sets them (copy the launcher's settings).
 | `VICTORY_DUMP_TARGETS=1` | also every render target of those frames |
 | `VICTORY_LIST_SLOTS` | slot lines (`~slot`) in `frame-N-ops.txt` for those pixel shaders (the terrain's are always listed) |
 
+## Where the time goes
+
+| Switch | Effect |
+|--------|--------|
+| `VICTORY_TIMELINE=<file>` (`_AT` s, `_FRAMES`) | Chrome trace + `.txt` summary of the chain each frame's present came out of |
+| `VICTORY_PROFILE=<from s>,<to s>,<ms>,<file>` | samples the busiest threads' stacks (`module+rva`) |
+| `VICTORY_PROFILE_LEAF=1` | only where each thread is + the top stack word: no unwinding (unwinding the title's threads can fault and take the process down) |
+| `VICTORY_PROFILE_OURS=1` | only our threads (`victory-*`), which unwind safely |
+
+Our addresses: resolve with dbghelp against `target\diag\victory.exe`
+(`SymLoadModuleEx` at a base, `SymFromAddr`). `ntdll` ones: its export
+table (`ZwDelayExecution` = Sleep, `ZwWaitForAlertByThreadId` = Rust
+lock/park waits, `ZwGetWriteWatch` = write tracking).
+
 ## Narrowing down
 
 | Switch | Effect |
@@ -28,3 +42,21 @@ Translator switches are part of the shader cache key (`shader_cache.rs`):
 add a new one there.
 
 Related: [[Shader translation]], [[GPU heap and textures]].
+
+## Performance findings (2026-11-30, Series X, 4K output)
+
+- ~53 ms a frame (~19 fps). The title's main thread mostly waits in a
+  `MONITORX`/`MWAITX` loop on a fence value in memory: for its GPU work
+  to be reported done.
+- Our submitting thread (`victory-submit`) waited ~25 ms a frame "for
+  flights" (`host.rs` `relay_wait`, WHY_READ): small fills of the title's
+  constants inside the 174 MB heap, which is declared shader-written as a
+  whole. `VICTORY_FILL_TITLE=2` cuts that wait to ~8 ms but the frame does
+  not get faster: in that scene the GPU is 87-97% busy.
+- `VICTORY_BARRIER_TEST=groups` (timing only, unsafe): ~53 -> ~50 ms; the
+  ~888 full barriers a frame are not the main cost.
+- `VICTORY_GPU_TIMING=1`: the title's lists ~64 ms of ~75 ms a frame (in
+  that slower mode), our upload preludes ~7 ms, copy-back compares
+  ~3.6 ms. Per-command times need `VICTORY_D3D12_DRED` with markers (not
+  `light`).
+- The profiler: `VICTORY_PROFILE_LEAF=1` / `VICTORY_PROFILE_OURS=1` (above).
