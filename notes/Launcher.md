@@ -42,11 +42,17 @@ Related: [[Working rules]].
 ## Releases (since 2026-11-30)
 
 Publishing a GitHub release tagged `vX.Y.Z` runs
-`.github/workflows/release-launcher.yml`: the installer is built on
-GitHub's Windows runner with the tag's version (put in `tauri.conf.json`
+`.github/workflows/release-launcher.yml`: Northstar's release build and
+the installer are built on GitHub's Windows runner with the tag's version (put in `tauri.conf.json`
 and `package.json` for the build only; `Cargo.toml` keeps its own, as
 `Cargo.lock` records it), attested with GitHub's build provenance
-(Sigstore), and attached to the release with its SHA-256. Check one with
+(Sigstore), and attached to the release with its SHA-256, as
+`Northstar-Launcher_X.Y.Z_x64-setup.exe` (GitHub turns spaces in release
+file names into dots). The installer puts `victory.exe` beside the
+launcher: a launcher built on GitHub looked for the repository's build
+folder at the runner's path and found nothing on a player's PC (v0.1.0's
+first installer). Only release builds bundle it: a launcher built from a
+checkout keeps using that checkout's builds. Check one with
 `gh attestation verify <file> --repo Zetsukae/Northstar`. Notes:
 - The workflow runs from the tagged commit: tag a commit that has it
   (on `main`).
