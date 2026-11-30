@@ -227,3 +227,16 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   kept as drawn (a picture without it, copied right before the title's
   interface draw, paired by the texture presented). In the launcher as
   "Frame generation".
+- Frame generation and the drops (2026-11-30). Standing A/B (runs
+  fgOff/fgOn, FSR Performance): the same frames per 5 s (105-155 in the
+  world) and the same dips (74-86) with and without it; our lists were
+  never waited for; the card at 11.5 of 14.2 GB. Not the cause. The
+  owner's drive with it on (`VICTORY_LONG_FRAMES=100` and `typeperf`):
+  227 frames over 100 ms, 49 over 166 ms (under 6 fps). Seconds with one
+  read a median 8,200 pages a second back from disk, against 2,800 in the
+  others: paging is part of it; the worst (550-630 ms) came with little
+  paging, cause unknown. Per frame in the world (median of 89 seconds):
+  51 ms, 34.5 of it preparing on the submitting thread, of that copying
+  shaders' writes back to title memory 18.4 ms (10.5 MB) and copies up
+  10.8 ms. The copy-back is the largest single cost of a frame: what the
+  shaders write, marked by pages, would copy back only that.

@@ -499,6 +499,10 @@ pub struct Frame {
 /// one submitted, the frame made between was blended with the next
 /// frame's motion: trails behind what moved).
 static SUBMITTED: Mutex<std::collections::VecDeque<usize>> = Mutex::new(std::collections::VecDeque::new());
+/// The presenting thread's waits for one of our lists to be free again:
+/// microseconds in all, the longest, and how many (for the log line).
+static WAITED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+
 /// Copies waiting at presents, summed, and presents (for the log line).
 static WAITING: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
@@ -689,10 +693,15 @@ fn prepare_held(s: &mut State) -> Option<u64> {
     unsafe {
         let waited_for = s.lists[at].2;
         if s.fence.GetCompletedValue() < waited_for {
+            let began = std::time::Instant::now();
             let event = windows::Win32::System::Threading::CreateEventW(None, false, false, None).ok()?;
             s.fence.SetEventOnCompletion(waited_for, event).ok()?;
             windows::Win32::System::Threading::WaitForSingleObject(event, 2000);
             let _ = windows::Win32::Foundation::CloseHandle(event);
+            let us = began.elapsed().as_micros() as u64;
+            WAITED[0].fetch_add(us, Ordering::Relaxed);
+            WAITED[1].fetch_max(us, Ordering::Relaxed);
+            WAITED[2].fetch_add(1, Ordering::Relaxed);
         }
         let (allocator, list) = (s.lists[at].0.clone(), s.lists[at].1.clone());
         allocator.Reset().ok()?;
@@ -862,6 +871,16 @@ pub(crate) fn before_present(presented: &ID3D12Resource) {
             "frame generation in 5 s: {} presents with it on, {} off, {} preparations, {} frames generated, {} generations refused, {} pictures without the interface; copies waiting at a present {:.2}",
             d[0], d[1], d[2], d[3], d[4], d[5],
             WAITING[0].swap(0, Ordering::Relaxed) as f64 / WAITING[1].swap(0, Ordering::Relaxed).max(1) as f64
+        );
+        let [waited, longest, waits] = WAITED.each_ref().map(|w| w.swap(0, Ordering::Relaxed));
+        let card = crate::host::host().and_then(|h| h.video_memory());
+        tracing::info!(
+            waits,
+            waited_ms = waited / 1000,
+            longest_ms = longest as f64 / 1000.0,
+            card_budget_mb = card.map(|c| c[0] >> 20),
+            card_used_mb = card.map(|c| c[1] >> 20),
+            "frame generation in 5 s: the present's waits for our lists, and the card's memory"
         );
         *logged = Some((std::time::Instant::now(), now));
     }
