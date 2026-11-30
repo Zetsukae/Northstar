@@ -908,7 +908,7 @@ const SETTING_ROWS: SettingRow[] = [
   {
     name: "crashDiagnostics",
     label: "Crash diagnostics",
-    help: "Records where a GPU crash happens, for bug reports. Uses more memory and slows the game a little: leave off unless asked.",
+    help: "Runs the diagnostics build: records where a GPU crash happens and enables F9 frame captures, for bug reports. Uses more memory and runs about 10% slower: leave off unless asked.",
     section: "Performance",
   },
 ];

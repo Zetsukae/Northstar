@@ -174,3 +174,9 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   baseline ran slower than an hour earlier in the same spawn (41-46 ms):
   the owner was driving in both runs (realistic, but not the same route),
   so the two runs are not like for like. The owner's feel decides.
+- Release against diagnostics build (runs relA/relB, same cutscene at the
+  marina): steady frames 42-51 ms (diag) against 33-49 ms (release), about
+  10% faster; the diag run's spikes (410, 1,203 ms) partly from building
+  pipelines first in that scene. The launcher now runs the release build,
+  the diagnostics one only with "Crash diagnostics" on (F9 captures need
+  it). Keep `target\release` built: `cargo build --release -p victory`.
