@@ -167,3 +167,10 @@ translated shader bindless (heap indices as per-draw constants, new root
 signatures, a pass writing merged arguments): a redesign with an uncertain
 gain on the card (each draw keeps its own state). Not pursued.
 Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
+- FSR 4 Performance A/B (runs fsrA/fsrB, 230 s, today's defaults): the
+  game's own upscaler (2560x1440 input) 51-73 ms a frame; FSR 4.1.2
+  Performance (1920x1080 input) 44-63 ms, the last five 44-49 ms. GPU
+  ~75-80% busy in both. Roughly 15-25% faster once settled, but the
+  baseline ran slower than an hour earlier in the same spawn (41-46 ms):
+  launches vary (time of day, traffic, streaming). The owner's feel
+  decides.
