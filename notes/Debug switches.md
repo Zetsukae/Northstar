@@ -86,3 +86,20 @@ Related: [[Shader translation]], [[GPU heap and textures]].
   copies 49-60 -> 38-48 MB a frame, frame ~46-51 -> ~44-47 ms. The owner's
   look: no new glitch (the shadows' known issue unchanged). Now in the
   launcher's fixed settings.
+
+## Memory: can the copies go? (census, 2026-11-30)
+
+`VICTORY_INPLACE_PROBE=1` (run census, 150 s): host copies 4.7 GB, 3.85 GB
+of them windows outside buffers. The windows lie over: page-pool views
+with holes 2.53 GB, private not committed whole or guarded 0.62 GB,
+private committed whole 0.39 GB (in place since `VICTORY_INPLACE=1`),
+page pool in one run 0.07 GB, scattered 0.04 GB. The title's views of
+physical pages: 135,840 mappings, all but 6 a single 64 KiB page. The
+probe: a committed section opens as a heap and keeps working whatever the
+views do; a reserved one is refused. But a buffer needs one contiguous run
+of the section and the windows are made of scattered pages; tile mappings
+into such a heap remove the device. So the page pool cannot be read in
+place without every shader read going through a page table, and making
+the 6.2 GB pool `SEC_COMMIT` would charge it all at once (7.6 GB left to
+commit at that moment). Not pursued. The PC: 32 GB, ~1.4-1.8 GB free in
+game.
