@@ -180,3 +180,10 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   pipelines first in that scene. The launcher now runs the release build,
   the diagnostics one only with "Crash diagnostics" on (F9 captures need
   it). Keep `target\release` built: `cargo build --release -p victory`.
+- Prelude pool (`VICTORY_PRELUDE_POOL`, on; idea from the foxhound fork's
+  3d52ac8a9, written anew here): a list takes a prelude when a submission
+  first needs one and gives it back at its reset. Runs poolA/poolB (230 s,
+  standing): preludes made 1,980 -> 472 (190,373 reuses); private 31.5 ->
+  30.2 GB; held in RAM 22.9 -> 19.8 GB; the PC's free RAM 866 -> 4,172 MB.
+  Frames 39-44 ms (off) against 43-53 ms (on) in that pair: within the
+  run-to-run spread seen in this spawn, to watch in play.

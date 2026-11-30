@@ -1334,9 +1334,11 @@ pub(crate) struct HostList {
     /// What the list does with depth textures that have a colour twin, by
     /// twin ([`TwinUse`]).
     twins: Mutex<std::collections::HashMap<usize, TwinUse>>,
-    /// The list that runs those transitions just before this one, made
-    /// when the list first has such transitions ([`lazy_prelude`]).
-    prelude: OnceLock<Option<Prelude>>,
+    /// The list that runs those transitions just before this one: taken
+    /// when a submission of the list first has such transitions, and with
+    /// [`prelude_pool`] given back to [`SPARE_PRELUDES`] when the list is
+    /// reset ([`lazy_prelude`]).
+    prelude: Mutex<Option<Prelude>>,
     /// The pipelines the list binds, for reports of slow submissions.
     pipelines: std::sync::Arc<Mutex<std::collections::BTreeSet<String>>>,
     /// What its indirect executions ran, for the report of a removed device.
@@ -1377,6 +1379,32 @@ pub(crate) struct HostList {
 
 /// A list's prelude: an allocator and a closed list.
 type Prelude = (ID3D12CommandAllocator, ID3D12GraphicsCommandList);
+
+/// Preludes no list holds now ([`prelude_pool`]), at most [`PRELUDES_KEPT`].
+static SPARE_PRELUDES: Mutex<Vec<Prelude>> = Mutex::new(Vec::new());
+const PRELUDES_KEPT: usize = 256;
+
+/// Whether a list gives its prelude back when it is reset, for the next
+/// submission that needs one (`VICTORY_PRELUDE_POOL=0`: each list keeps its
+/// own for as long as it lives, as before). A prelude runs only while its
+/// list's submission does, but every list that once needed one kept it:
+/// an allocator and a list each, which the driver backs with memory of the
+/// PC (about 2.9 MB a pair by the measure of the foxhound fork, which
+/// pooled them first), for each of the thousands of host lists a long
+/// session makes (2,102 alive in the owner's drive of 2026-11-30).
+fn prelude_pool() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PRELUDE_POOL").is_none_or(|v| v != "0"))
+}
+
+/// Preludes made for lists, and those given back and taken again, since
+/// the start (for the memory line).
+pub(crate) static PRELUDES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Preludes waiting in [`SPARE_PRELUDES`] now.
+pub(crate) fn spare_preludes() -> usize {
+    SPARE_PRELUDES.lock().unwrap_or_else(|e| e.into_inner()).len()
+}
 
 /// Whether a host list's prelude is made when the list first needs one. A
 /// prelude runs the texture transitions and twin copies a list needs before
@@ -4265,9 +4293,9 @@ impl Host {
                 &allocator,
                 None,
             )?;
-            let prelude = OnceLock::new();
+            let prelude = Mutex::new(None);
             if !lazy_prelude() {
-                let _ = prelude.set(self.make_prelude());
+                *prelude.lock().unwrap_or_else(|e| e.into_inner()) = self.make_prelude();
             }
             #[cfg(feature = "diagnostics")]
             let notes = std::sync::Arc::<Mutex<Vec<Note>>>::default();
@@ -6621,6 +6649,16 @@ impl HostList {
         if let Err(e) = reset {
             fail(format_args!("a host command list did not reset ({e})"));
         }
+        // Every submission of the list has run, its prelude's too: the next
+        // submission of any list that needs one takes it ([`prelude_pool`]).
+        if prelude_pool()
+            && let Some(prelude) = self.prelude.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            let mut spare = SPARE_PRELUDES.lock().unwrap_or_else(|e| e.into_inner());
+            if spare.len() < PRELUDES_KEPT {
+                spare.push(prelude);
+            }
+        }
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::ResetNs, started.elapsed().as_nanos() as u64);
     }
@@ -7004,11 +7042,17 @@ impl HostList {
         if barriers.is_empty() && syncs.is_empty() && uploads.is_empty() {
             return None;
         }
-        let Some((allocator, list)) = self
-            .prelude
-            .get_or_init(|| host().and_then(|h| h.make_prelude()))
-            .as_ref()
-        else {
+        let mut held = self.prelude.lock().unwrap_or_else(|e| e.into_inner());
+        if held.is_none() {
+            let spare = if prelude_pool() { SPARE_PRELUDES.lock().unwrap_or_else(|e| e.into_inner()).pop() } else { None };
+            if spare.is_some() {
+                PRELUDES[1].fetch_add(1, Ordering::Relaxed);
+            } else {
+                PRELUDES[0].fetch_add(1, Ordering::Relaxed);
+            }
+            *held = spare.or_else(|| host().and_then(|h| h.make_prelude()));
+        }
+        let Some((allocator, list)) = held.as_ref() else {
             fail(format_args!("no host list for a state prelude"));
         };
         // SAFETY: the prelude is not executing (every submission is waited
