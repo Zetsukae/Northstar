@@ -60,3 +60,11 @@ Related: [[Shader translation]], [[GPU heap and textures]].
   ~3.6 ms. Per-command times need `VICTORY_D3D12_DRED` with markers (not
   `light`).
 - The profiler: `VICTORY_PROFILE_LEAF=1` / `VICTORY_PROFILE_OURS=1` (above).
+- Per command (`VICTORY_GPU_TIMING=1 VICTORY_D3D12_DRED=1`, 280 s): 56.3 ms
+  a frame over ~10,000 commands, very flat (the largest, foliage, 2.5 ms):
+  indirect 29.1 ms in 7,563, dispatch 18.2 ms in 1,678, our `alias`
+  copies 3.9 ms in 85 (~46 us each), draws 2.4, mesh 2.2. No single slow
+  shader: per-command cost dominates. The alias copies are all R32_UINT
+  written, R9G9B9E5_SHAREDEXP read (`texture.rs`, through a buffer):
+  a direct texture copy (allowed for that pair) or format casting could
+  halve or remove them.
