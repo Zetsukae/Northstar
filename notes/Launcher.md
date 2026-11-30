@@ -18,6 +18,10 @@ Tauri 2 + Vite + TypeScript, in `launcher/`.
   which the emulator's FSR profile patches (`apps/victory/src/fsr_4k.rs`,
   retail build only). Without the DLL the game starts with its own
   upscaler. Needs an RDNA 4 card.
+- **Crash diagnostics** (Performance, off by default): sets
+  `VICTORY_D3D12_DRED=light`. It used to be always on; it turns on the
+  texture book and indirect-draw notes (+512 MB of our own memory in 4
+  minutes, frames 10-15% slower), so it is only for chasing a GPU crash.
 - With no game path set: only the SET GAME PATH button; the sidebar says
   there is no game in the library; SETTINGS is hidden.
 - Art: only `northstar-logo.png` and the owner's `background.jpg` are in the

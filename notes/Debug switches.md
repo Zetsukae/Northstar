@@ -134,3 +134,7 @@ and `descriptor::words_for` (BTreeMap of view shapes, ~230 MB). The book
 and the indirect notes are diagnostics, on whenever any device-removed
 tracing is (`book::on`: `dred_any()`), and the launcher sets
 `VICTORY_D3D12_DRED=light`: every session pays for them.
+
+A/B (runs dredA/dredB, 230 s): with `DRED=light` our own allocations 2,384 MB
+in 2.37 M blocks, frames 54-67 ms; without 1,872 MB in 1.55 M blocks,
+45-56 ms. Crash tracing is now an off-by-default launcher setting.

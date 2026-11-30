@@ -32,7 +32,6 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_CARD_AWAKE", "1"),
     ("VICTORY_SHOW_AFTER", "1"),
     ("VICTORY_AMBIENT", "0.8"),
-    ("VICTORY_D3D12_DRED", "light"),
     ("VICTORY_THIN", "1"),
     ("VICTORY_JOIN_PARTS", "8"),
     ("VICTORY_UPLOAD_AHEAD", "1"),
@@ -70,6 +69,11 @@ struct Settings {
     /// A cap on the copies kept of the game's memory while the PC's memory
     /// runs short (`VICTORY_WINDOW_BUDGET_MB`).
     memory_saver: bool,
+    /// Device-removed tracing (`VICTORY_D3D12_DRED=light`): says where a GPU
+    /// crash happened, but turns on the texture book and the notes of every
+    /// indirect draw (in a 4-minute run 512 MB more of our own memory and
+    /// frames 10-15% slower, 2026-11-30). Off unless a crash is chased.
+    crash_diagnostics: bool,
     /// AMD FSR 4 in place of the game's own upscaler: `off`, `quality`,
     /// `balanced` or `performance` (`VICTORY_FSR_4K`). Needs AMD's
     /// `amd_fidelityfx_upscaler_dx12.dll` in [`fidelityfx_dir`]; renders
@@ -97,6 +101,7 @@ impl Default for Settings {
             ray_tracing: false,
             extra_compute: false,
             memory_saver: true,
+            crash_diagnostics: false,
             upscaler: "off".to_string(),
         }
     }
@@ -658,6 +663,9 @@ async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Pl
     }
     if settings.extra_compute {
         command.env("VICTORY_FSPX", "1");
+    }
+    if settings.crash_diagnostics {
+        command.env("VICTORY_D3D12_DRED", "light");
     }
     if settings.memory_saver {
         command.env("VICTORY_WINDOW_BUDGET_MB", "1536");

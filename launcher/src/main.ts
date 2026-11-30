@@ -515,6 +515,7 @@ type GameSettings = {
   rayTracing: boolean;
   extraCompute: boolean;
   memorySaver: boolean;
+  crashDiagnostics: boolean;
   upscaler: string;
 };
 
@@ -537,6 +538,7 @@ function fillSettings(settings: GameSettings): void {
   field<HTMLInputElement>("rayTracing").checked = settings.rayTracing;
   field<HTMLInputElement>("extraCompute").checked = settings.extraCompute;
   field<HTMLInputElement>("memorySaver").checked = settings.memorySaver;
+  field<HTMLInputElement>("crashDiagnostics").checked = settings.crashDiagnostics;
   field<HTMLSelectElement>("upscaler").value = settings.upscaler;
 }
 
@@ -549,6 +551,7 @@ function readSettings(): GameSettings {
     rayTracing: field<HTMLInputElement>("rayTracing").checked,
     extraCompute: field<HTMLInputElement>("extraCompute").checked,
     memorySaver: field<HTMLInputElement>("memorySaver").checked,
+    crashDiagnostics: field<HTMLInputElement>("crashDiagnostics").checked,
     upscaler: field<HTMLSelectElement>("upscaler").value,
   };
 }
@@ -900,6 +903,12 @@ const SETTING_ROWS: SettingRow[] = [
     name: "memorySaver",
     label: "Memory saver",
     help: "When the PC runs short of memory, keeps fewer idle copies of the game's memory. May cost a little speed.",
+    section: "Performance",
+  },
+  {
+    name: "crashDiagnostics",
+    label: "Crash diagnostics",
+    help: "Records where a GPU crash happens, for bug reports. Uses more memory and slows the game a little: leave off unless asked.",
     section: "Performance",
   },
 ];
