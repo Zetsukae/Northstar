@@ -72,3 +72,13 @@ Related: [[Shader translation]], [[GPU heap and textures]].
   (`texture::copies_directly`, `VICTORY_ALIAS_DIRECT=0` for the old way):
   3.9 -> 1.45 ms a frame for the same 85 copies, the longest 0.53 ->
   0.09 ms (run gputime3); GPU test `alias_copy_tests` checks it bit for bit.
+- Upload side (run gputime3/profile-ours): the submitting thread's
+  "refreshes" (~12 ms a frame, 10,199 of them, 89% known to copy nothing)
+  are real copying plus hand-offs: the four `victory-wide-*` helpers are
+  idle 77% and otherwise in `memcpy`. Making the "nothing new" check
+  cheaper would not help; copying less would. `VICTORY_INPLACE=1` opens
+  windows of private memory in place (no copy); `=2` buffers too (not
+  with late waits). Page-pool memory (type 0x40000 in the "copied from"
+  lines: most big copied ranges) cannot be opened: its section is made
+  `SEC_RESERVE`, which `OpenExistingHeapFromFileMapping` refuses
+  (`inplace.rs`). Opening it would need the pool made `SEC_COMMIT`.
