@@ -21,6 +21,14 @@ pub fn presented() {
         return;
     }
     let took = now - last;
+    // `VICTORY_LONG_FRAMES=<ms>`: frames longer than that are logged, with
+    // the time (to set beside the system's paging counters: whether the
+    // stutters are pages read back from disk).
+    if let Some(over) = long_frames()
+        && took >= over * 1000
+    {
+        tracing::info!(ms = took / 1000, "long frame");
+    }
     // A pause (a loading screen, the window away) starts the count over.
     if took > 2_000_000 {
         SMOOTH.store(0, Relaxed);
@@ -29,6 +37,12 @@ pub fn presented() {
     let old = SMOOTH.load(Relaxed);
     let new = if old == 0 { took } else { (old * 7 + took) / 8 };
     SMOOTH.store(new, Relaxed);
+}
+
+/// `VICTORY_LONG_FRAMES` in milliseconds, if set.
+fn long_frames() -> Option<u64> {
+    static MS: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *MS.get_or_init(|| std::env::var("VICTORY_LONG_FRAMES").ok().and_then(|v| v.trim().parse().ok()).filter(|&ms| ms > 0))
 }
 
 /// Frames per second and milliseconds per frame, once frames are coming.

@@ -103,3 +103,21 @@ place without every shader read going through a page table, and making
 the 6.2 GB pool `SEC_COMMIT` would charge it all at once (7.6 GB left to
 commit at that moment). Not pursued. The PC: 32 GB, ~1.4-1.8 GB free in
 game.
+
+## Stutter and RAM (2026-11-30, the owner driving 6 min)
+
+`VICTORY_LONG_FRAMES=100` (frames over 100 ms logged, `meter.rs`) beside
+`typeperf "\Memory\Pages Input/sec"` (1 s): 548 long frames. In seconds
+with one the system read a median ~15,000 pages/s back from disk, against
+~6,500 in seconds without; 88 of 208 such seconds above the 90th
+percentile of the calm ones. Free RAM: median 748 MB, least 38 MB. The
+process: 35.3 GB private, 18.5 GB of it in memory, 2.1 GB left to commit.
+So paging is a major cause of the stutter.
+
+What holds it (end of that run): windows 5.3 GB over 4.2 GB of title
+memory (1.1 GB copied twice or more), of which 3.3 GB of pages were ever
+copied (~2 GB never filled); our own allocations 3.2 GB in 3.0 million
+blocks (2.98 million under 4 KiB); texture staging 0.7 GB; shared with the
+card 12.0 GB. Leads, by RAM per effort: find the 3 million small blocks
+(`VICTORY_HEAP_SITES`); one copy for overlapping windows; windows backed
+only where copied.
