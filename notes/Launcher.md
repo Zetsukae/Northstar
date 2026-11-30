@@ -38,3 +38,20 @@ Related: [[Working rules]].
   `amd_fidelityfx_framegeneration_dx12.dll` (FidelityFX SDK v2.4.0,
   `signedbin`, 29.7 MB, signed by AMD) is beside the upscaler in
   `%LOCALAPPDATA%\victory\fidelityfx`. Off by default. See [[Debug switches]].
+
+## Releases (since 2026-11-30)
+
+Publishing a GitHub release tagged `vX.Y.Z` runs
+`.github/workflows/release-launcher.yml`: the installer is built on
+GitHub's Windows runner with the tag's version (put in `tauri.conf.json`
+and `package.json` for the build only; `Cargo.toml` keeps its own, as
+`Cargo.lock` records it), attested with GitHub's build provenance
+(Sigstore), and attached to the release with its SHA-256. Check one with
+`gh attestation verify <file> --repo Zetsukae/Northstar`. Notes:
+- The workflow runs from the tagged commit: tag a commit that has it
+  (on `main`).
+- Attestations need the repository public (or GitHub Enterprise Cloud).
+- Not Windows code signing (Authenticode): that needs a certificate from a
+  signing service; SmartScreen may still warn on a new installer.
+- To build again for an existing release: run the workflow by hand with
+  the tag.

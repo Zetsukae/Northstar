@@ -16,7 +16,30 @@ const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
+    // The launcher's own sources (text, checked as any other).
+    "ts", "html", "css", "xml",
 ];
+
+/// The launcher's own pictures (its icons, logo and background, which we
+/// made or chose; none is the game's): binary, so allowed only in these
+/// folders, only of these types, and only if the file really is that kind
+/// of picture (owner's decision, 2026-11-30).
+const LAUNCHER_PICTURE_FOLDERS: &[&str] = &["launcher/src-tauri/icons/", "launcher/src/assets/"];
+const LAUNCHER_PICTURES: &[(&str, &[u8])] = &[
+    ("png", b"\x89PNG\r\n\x1a\n"),
+    ("jpg", b"\xff\xd8\xff"),
+    ("ico", b"\0\0\x01\0"),
+    ("icns", b"icns"),
+];
+
+/// Whether `path` is one of the launcher's pictures (see
+/// [`LAUNCHER_PICTURE_FOLDERS`]) and `content` is of its type.
+fn launcher_picture(path: &str, ext: Option<&str>, content: &[u8]) -> bool {
+    LAUNCHER_PICTURE_FOLDERS.iter().any(|folder| path.starts_with(folder))
+        && LAUNCHER_PICTURES
+            .iter()
+            .any(|(e, magic)| ext == Some(*e) && content.starts_with(magic))
+}
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
     ".gitattributes",
@@ -148,7 +171,9 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
     let mut problems = Vec::new();
     let name = path.rsplit('/').next().unwrap_or(path);
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    let allowed = ALLOWED_NAMES.contains(&name)
+    let picture = launcher_picture(path, ext.as_deref(), content);
+    let allowed = picture
+        || ALLOWED_NAMES.contains(&name)
         || ext
             .as_deref()
             .is_some_and(|e| ALLOWED_EXTENSIONS.contains(&e));
@@ -166,7 +191,9 @@ pub fn check(path: &str, content: &[u8]) -> Vec<String> {
             problems.push(format!("looks like a {what}"));
         }
     }
-    if content.contains(&0) {
+    if picture {
+        // A picture is binary by nature; its type was checked above.
+    } else if content.contains(&0) {
         problems.push("binary content (NUL bytes)".to_owned());
     } else if let Some(run) = longest_encoded_run(content)
         && run > MAX_ENCODED_RUN
@@ -236,6 +263,19 @@ mod tests {
         assert!(check("crates/x/src/lib.rs", b"fn main() {}\n").is_empty());
         assert!(check(".gitignore", b"/target/\n").is_empty());
         assert!(check(".githooks/pre-commit", b"#!/bin/sh\n").is_empty());
+    }
+
+    #[test]
+    fn launcher_pictures_only_where_and_what_they_say() {
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+        assert!(check("launcher/src-tauri/icons/32x32.png", png).is_empty());
+        assert!(check("launcher/src/assets/background.jpg", b"\xff\xd8\xff\xe0\0\x10JFIF").is_empty());
+        assert!(!check("crates/x/picture.png", png).is_empty(), "outside the launcher's folders");
+        assert!(
+            !check("launcher/src/assets/texture.png", b"DDS \x7c\0\0\0").is_empty(),
+            "not really a picture of its type"
+        );
+        assert!(!check("launcher/src/assets/data.bin", b"\0\x01").is_empty(), "not a picture type");
     }
 
     #[test]

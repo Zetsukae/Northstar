@@ -144,6 +144,21 @@ Commands, debugging switches and upstream's own description:
 [docs/README-fxceless.md](docs/README-fxceless.md). Every `VICTORY_...` switch is
 described in a comment where it is read.
 
+## The launcher's installer
+
+Each release carries `Northstar Launcher_<version>_x64-setup.exe`, built by
+the release workflow (`.github/workflows/release-launcher.yml`) from the
+release's tag, with a `.sha256` file beside it. GitHub attests where it was
+built; to check that a download is the one the workflow made, and not a
+file built elsewhere:
+
+```powershell
+gh attestation verify "Northstar Launcher_0.1.0_x64-setup.exe" --repo Zetsukae/Northstar
+```
+
+It succeeds only for a file built by that workflow in this repository, and
+names the tag and commit it was built from.
+
 ## What is different here
 
 In short; the reasons and the measurements are in [docs/findings.md](docs/findings.md).

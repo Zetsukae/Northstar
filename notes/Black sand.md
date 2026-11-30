@@ -138,7 +138,7 @@ that draws correctly.
   `_T`) have patterns specific to the hardware (Anaconda vs Lockhart);
   `victory-formats` only has the non-XOR patterns from addrlib's
   `gfx10SwizzlePattern.h`. Real fix: add the `_X` patterns for Series X.
-  Quick test first: `VICTORY_TEXBACK_FLAT=1` fills such a texture with the
+  Quick test first: a temporary switch (since removed) filled such a texture with the
   mean of what the GPU wrote (one value is right in any layout: a calm sea
   at the right height). Result: **still missing**, and the map's mean was
   1,000,000 (a "far" fill, not heights); it failed only on the first
@@ -159,7 +159,7 @@ that draws correctly.
   Radius `v1 <= 0` skips the frustum tests and leaves `v8 = 0` = culled. So
   a null host slot (zeros) culls the whole tile. Host buffer views are made
   only when a draw reads them through a table (`mirror`'s `later`); the
-  audit skips buffers. Test: `VICTORY_HEAP_AUDIT_BUFFERS=1` (audit makes
+  audit skips buffers. Test: a temporary switch, since removed (audit makes
   buffer views as for a draw). Result: **still missing** (1M slots made, 40
   of 129 terrain draws at 0). Not empty bounds.
 - **2026-11-30** The cull's occlusion block: box corners projected; if in

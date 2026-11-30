@@ -18,4 +18,5 @@ watchpoint). Offsets live in `clock.rs` and are checked before use.
 
 Hooking the camera setter and its blocks changed the blocks but not the
 picture; the matrix the renderer uses was not found. Tools remain in
-`camera.rs` behind `VICTORY_CAM_*` switches.
+`camera.rs` behind the switches `VICTORY_CAM_SCAN`, `VICTORY_CAM_LIFT`
+and `VICTORY_CAM_CENSUS`.
