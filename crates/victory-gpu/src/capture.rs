@@ -387,17 +387,23 @@ pub(crate) fn save_read_back(
     }
 }
 
-/// Indirect records the frames being listed ran, as clamped: (frame, the
-/// op's text, a readback buffer of the record's words), read when the frame
-/// is presented ([`dump_records`]).
+/// Indirect records the frames being listed ran, as clamped: per frame one
+/// readback buffer of [`RECORD_SLOTS`] 16-byte slots, and the op text of
+/// each slot used; read when the frame is presented ([`dump_records`]).
+/// (One buffer a record made 2,000 resources a captured frame.)
 #[cfg(feature = "diagnostics")]
-static RECORDS: std::sync::Mutex<Vec<(u64, String, ID3D12Resource)>> = std::sync::Mutex::new(Vec::new());
+static RECORDS: std::sync::Mutex<Vec<(u64, ID3D12Resource, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+
+/// The records one captured frame keeps; later ones are left out.
+#[cfg(feature = "diagnostics")]
+const RECORD_SLOTS: u64 = 8192;
 
 /// For a frame being listed ([`listed`]): records into `list` a copy of the
-/// `words` words of the indirect record at `at` of `args` (in the indirect
-/// argument state, left so), to be written to `frame-<n>-indirect.txt` with
-/// `what` when the frame is presented. Says how many groups or vertices an
-/// indirect call really ran, which the ops listing cannot.
+/// first four words of the indirect record at `at` of `args` (in the
+/// indirect argument state, left so), to be written to
+/// `frame-<n>-indirect.txt` with `what` when the frame is presented. Says
+/// how many groups or vertices an indirect call really ran, which the ops
+/// listing cannot.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn note_record(
     list: &ID3D12GraphicsCommandList,
@@ -411,39 +417,46 @@ pub(crate) fn note_record(
         return;
     }
     let Some(host) = crate::host::host() else { return };
-    let heap = D3D12_HEAP_PROPERTIES {
-        Type: D3D12_HEAP_TYPE_READBACK,
-        ..Default::default()
-    };
-    let desc = D3D12_RESOURCE_DESC {
-        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-        Width: 256,
-        Height: 1,
-        DepthOrArraySize: 1,
-        MipLevels: 1,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-        ..Default::default()
-    };
-    let mut buffer: Option<ID3D12Resource> = None;
+    let mut records = RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+    if !records.iter().any(|r| r.0 == frame) {
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_READBACK,
+            ..Default::default()
+        };
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: RECORD_SLOTS * 16,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let mut buffer: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation.
+        let made = unsafe {
+            host.device
+                .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut buffer)
+        };
+        let (Ok(()), Some(buffer)) = (made, buffer) else { return };
+        records.push((frame, buffer, Vec::new()));
+    }
+    let Some((_, buffer, texts)) = records.iter_mut().find(|r| r.0 == frame) else { return };
+    let slot = texts.len() as u64;
+    if slot >= RECORD_SLOTS {
+        return;
+    }
     let indirect = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
     let copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    // SAFETY: plain creation; an open list and live buffers; the record lies
-    // in `args` (the clamp wrote it there).
+    // SAFETY: an open list and live buffers; the record lies in `args` (the
+    // clamp wrote it there); the slot lies in the readback buffer.
     unsafe {
-        if host
-            .device
-            .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut buffer)
-            .is_err()
-        {
-            return;
-        }
-        let Some(buffer) = buffer else { return };
         list.ResourceBarrier(&[crate::host::transition(args, indirect, copy)]);
-        list.CopyBufferRegion(&buffer, 0, args, at, u64::from(words.min(64)) * 4);
+        list.CopyBufferRegion(&*buffer, slot * 16, args, at, u64::from(words.min(4)) * 4);
         list.ResourceBarrier(&[crate::host::transition(args, copy, indirect)]);
-        RECORDS.lock().unwrap_or_else(|e| e.into_inner()).push((frame, what(), buffer));
     }
+    texts.push(what());
 }
 
 /// Writes the records [`note_record`] kept for `frame` (every submission
@@ -451,28 +464,29 @@ pub(crate) fn note_record(
 #[cfg(feature = "diagnostics")]
 fn dump_records(frame: u64) {
     use std::io::Write;
-    let records: Vec<_> = {
+    let mine: Vec<_> = {
         let mut all = RECORDS.lock().unwrap_or_else(|e| e.into_inner());
         let (mine, rest) = std::mem::take(&mut *all).into_iter().partition(|r| r.0 == frame);
         *all = rest;
         mine
     };
-    let (Some(folder), false) = (folder(), records.is_empty()) else { return };
-    let Ok(mut file) = std::fs::File::create(folder.join(format!("frame-{frame}-indirect.txt"))) else {
-        return;
-    };
-    for (_, what, buffer) in records {
-        let mut data = std::ptr::null_mut();
-        // SAFETY: the copy has run; 16 words of a 256-byte readback buffer.
-        let words = unsafe {
-            if buffer.Map(0, None, Some(&mut data)).is_err() {
-                continue;
-            }
-            let words = std::slice::from_raw_parts(data.cast::<u32>(), 4).to_vec();
-            buffer.Unmap(0, None);
-            words
+    let Some(folder) = folder() else { return };
+    for (_, buffer, texts) in mine {
+        let Ok(mut file) = std::fs::File::create(folder.join(format!("frame-{frame}-indirect.txt"))) else {
+            return;
         };
-        let _ = writeln!(file, "{words:?} {what}");
+        let mut data = std::ptr::null_mut();
+        // SAFETY: the copies have run; `texts.len()` slots of 4 words.
+        unsafe {
+            if buffer.Map(0, None, Some(&mut data)).is_err() {
+                return;
+            }
+            let words = std::slice::from_raw_parts(data.cast::<u32>(), texts.len() * 4);
+            for (i, what) in texts.iter().enumerate() {
+                let _ = writeln!(file, "{:?} {what}", &words[i * 4..i * 4 + 4]);
+            }
+            buffer.Unmap(0, None);
+        }
     }
 }
 
