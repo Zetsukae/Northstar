@@ -138,3 +138,11 @@ tracing is (`book::on`: `dred_any()`), and the launcher sets
 A/B (runs dredA/dredB, 230 s): with `DRED=light` our own allocations 2,384 MB
 in 2.37 M blocks, frames 54-67 ms; without 1,872 MB in 1.55 M blocks,
 45-56 ms. Crash tracing is now an off-by-default launcher setting.
+
+## Where performance stands (2026-11-30, evening)
+
+Same automated spawn, today's launcher defaults (`VICTORY_INPLACE=1`, no
+device-removed tracing, direct alias copies): a steady 41-46 ms a frame
+(~22 fps), GPU ~78% busy, against ~53 ms (~19 fps) in the morning.
+`VICTORY_FILL_TITLE=2` again: waiting for flights 25 -> 6 ms, but frames
+erratic (42-78 ms, a 413 ms spike): the work piles up at landings. Off.
