@@ -18,7 +18,7 @@ the *why* here, not a copy of the code.
 ## Investigations
 
 - [[Black sand]]: the ground by the water draws black (known issue, parked)
-- [[Distant trees and shadows]]: trees and shadows only near the player, flicker (open)
+- [[Distant trees and shadows]]: trees and shadows only near the player, flicker (known issue, parked)
 - [[In-game overlay#Freecam (shelved)|Freecam]]: shelved
 
 ## Conventions
