@@ -79,6 +79,10 @@ struct Settings {
     /// `amd_fidelityfx_upscaler_dx12.dll` in [`fidelityfx_dir`]; renders
     /// for 4K on the Series X profile.
     upscaler: String,
+    /// AMD frame generation (`VICTORY_FRAMEGEN`): a frame made between each
+    /// two the game renders. Only with FSR, and AMD's
+    /// `amd_fidelityfx_framegeneration_dx12.dll` beside the upscaler.
+    frame_generation: bool,
 }
 
 /// Where AMD's upscaler DLL is looked for: `%LOCALAPPDATA%\victory\fidelityfx`.
@@ -103,6 +107,7 @@ impl Default for Settings {
             memory_saver: true,
             crash_diagnostics: false,
             upscaler: "off".to_string(),
+            frame_generation: false,
         }
     }
 }
@@ -456,8 +461,11 @@ fn kept_path(app: &AppHandle) -> Result<Option<PathBuf>, String> {
 }
 
 /// Northstar's executable: `NORTHSTAR_VICTORY`, else `victory.exe` beside
-/// the launcher, else the repository's own build (a launcher run from it).
-fn victory() -> Result<PathBuf, String> {
+/// the launcher, else the repository's own build (a launcher run from it):
+/// the release build, which ran about 10% faster than the diagnostics one
+/// in the same scene (2026-11-30), unless `diagnostics` (the "Crash
+/// diagnostics" setting) asks for the build with the tracing and captures.
+fn victory(diagnostics: bool) -> Result<PathBuf, String> {
     let name = if cfg!(target_os = "windows") { "victory.exe" } else { "victory" };
     let mut places = Vec::new();
     if let Some(path) = std::env::var_os("NORTHSTAR_VICTORY") {
@@ -467,7 +475,8 @@ fn victory() -> Result<PathBuf, String> {
         places.push(dir.join(name));
     }
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    for profile in ["diag", "release"] {
+    let profiles = if diagnostics { ["diag", "release"] } else { ["release", "diag"] };
+    for profile in profiles {
         places.push(repository.join("target").join(profile).join(name));
     }
     places
@@ -608,7 +617,7 @@ async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Pl
     }
     let executable = kept_path(&app)?.ok_or_else(|| "Choose the game's executable first.".to_string())?;
     let title = game_title(&executable);
-    let victory = victory()?;
+    let victory = victory(kept_settings(&app).crash_diagnostics)?;
     // Its output goes to a log beside Northstar's own files.
     let logs = app
         .path()
@@ -673,6 +682,9 @@ async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Pl
     if let Some(dir) = &fsr {
         command.env("VICTORY_FSR_4K", &settings.upscaler);
         command.env("VICTORY_FIDELITYFX_DIR", dir);
+        if settings.frame_generation && dir.join("amd_fidelityfx_framegeneration_dx12.dll").is_file() {
+            command.env("VICTORY_FRAMEGEN", "1");
+        }
     }
     if let Some(dir) = victory.parent() {
         command.current_dir(dir);

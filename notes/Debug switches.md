@@ -153,3 +153,77 @@ erratic (42-78 ms, a 413 ms spike): the work piles up at landings. Off.
   preludes cannot be merged or moved ahead. The "37 us a list" floor was
   the timing mode's (each list run and waited alone); in play they share a
   batch with the title's lists. Not pursued.
+
+## Merging indirect calls: not possible as the title binds (2026-11-30)
+
+The owner's captures (frames 10874, 5469: 10,667 and 19,884 one-record
+indirect calls): no two neighbouring calls in a list are identical once the
+record address is set aside. 55-63% of neighbours share pipeline and
+targets but differ in `u9`/`u10` (descriptor tables: a block of the heap
+per draw), `u13` (root constant), `root2`/`root3` (root views), `u14`.
+ExecuteIndirect can change constants and root views per command but not
+descriptor tables, so these cannot become one call without making every
+translated shader bindless (heap indices as per-draw constants, new root
+signatures, a pass writing merged arguments): a redesign with an uncertain
+gain on the card (each draw keeps its own state). Not pursued.
+Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
+- FSR 4 Performance A/B (runs fsrA/fsrB, 230 s, today's defaults): the
+  game's own upscaler (2560x1440 input) 51-73 ms a frame; FSR 4.1.2
+  Performance (1920x1080 input) 44-63 ms, the last five 44-49 ms. GPU
+  ~75-80% busy in both. Roughly 15-25% faster once settled, but the
+  baseline ran slower than an hour earlier in the same spawn (41-46 ms):
+  the owner was driving in both runs (realistic, but not the same route),
+  so the two runs are not like for like. The owner's feel decides.
+- Release against diagnostics build (runs relA/relB, same cutscene at the
+  marina): steady frames 42-51 ms (diag) against 33-49 ms (release), about
+  10% faster; the diag run's spikes (410, 1,203 ms) partly from building
+  pipelines first in that scene. The launcher now runs the release build,
+  the diagnostics one only with "Crash diagnostics" on (F9 captures need
+  it). Keep `target\release` built: `cargo build --release -p victory`.
+- Prelude pool (`VICTORY_PRELUDE_POOL`, on; idea from the foxhound fork's
+  3d52ac8a9, written anew here): a list takes a prelude when a submission
+  first needs one and gives it back at its reset. Runs poolA/poolB (230 s,
+  standing): preludes made 1,980 -> 472 (190,373 reuses); private 31.5 ->
+  30.2 GB; held in RAM 22.9 -> 19.8 GB; the PC's free RAM 866 -> 4,172 MB.
+  Frames 39-44 ms (off) against 43-53 ms (on) in that pair: within the
+  run-to-run spread seen in this spawn, to watch in play.
+- Window grid A/B (runs winA/winB, 230 s standing, `VICTORY_INPLACE=1`):
+  4 MiB grid: windows 3,952 MB over 3,596 MB of title memory, 2,271 MB of
+  their pages ever copied, private 29.7 GB, 1.1 GB free. `VICTORY_WINDOW_KB=1024`
+  with `VICTORY_WINDOW_TAILS=1`: windows 3,838 MB but over only 2,207 MB
+  (1.6 GB now in more than one window: the finer windows of slots stay
+  beside the longer ones lists take), private 29.5 GB, 1.2 GB free. No
+  gain: kept off. What would pay: one copy per byte (an ask takes or
+  grows the window that holds its range instead of a new one beside it)
+  and windows backed only where copied (~1.7 GB never filled at 4 MiB).
+- Windows backed only where copied: the card side works (probe
+  `a_reserved_buffer_takes_tiles_the_cpu_writes`, `tiles.rs`: a reserved
+  buffer takes 64 KiB tiles of a heap in the PC's memory that the CPU maps;
+  the owner's card, debug layer on, no message). The CPU side is the cost:
+  a window's bytes would no longer be one run of the CPU's memory (each
+  tile lies where the heap has room), and some 25 places in `shadow.rs`
+  and `land.rs` read and write a window through one pointer (refresh,
+  snapshots, compares, write-back, the wide threads). Opening lazily
+  committed memory instead is closed: tile mappings into an opened heap
+  remove the device (`inplace.rs`). So it is a rework of the window code
+  by pages, not a switch.
+- `VICTORY_WINDOW_TAILS` alone, 4 MiB grid (run winC against winA): windows
+  3,952 -> 3,849 MB (over 3,395 MB), private 29.7 -> 29.3 GB, held in RAM
+  22.6 -> 21.8 GB, free RAM 1.15 -> 1.21 GB, frames the same. Now on by
+  default (`=0`: windows of root views from the 4 MiB line, as before).
+- Frame generation (`VICTORY_FRAMEGEN=1`, `framegen.rs`, with FSR on):
+  AMD's analytical generator (FSR 3.1.6; `VICTORY_FRAMEGEN_ML=1` the ML
+  one, which wants a camera pose we do not give). Diagnostics:
+  `VICTORY_FRAMEGEN_ONLY_MADE=1` shows only the made frames,
+  `VICTORY_FRAMEGEN_DEBUG=1` AMD's debug view in them. The owner's debug
+  view while driving (2026-11-30): the title's motion vectors and AMD's
+  own optical flow agree (forward motion split left and right, the car
+  apart), depth plausible: the inputs are right. Ghosts behind the car
+  at ~14-17 native fps are the generator's limits at that rate. The HUD
+  is still made between frames (no HUD-less picture given).
+- Frame generation, later the same day: with the inputs right, the owner
+  found AMD's ML generator (4.0.2) the better one, ghost of the car gone:
+  it is now the default (`VICTORY_FRAMEGEN_ML=0`: FSR 3.1.6). The HUD is
+  kept as drawn (a picture without it, copied right before the title's
+  interface draw, paired by the texture presented). In the launcher as
+  "Frame generation".

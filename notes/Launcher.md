@@ -21,7 +21,9 @@ Tauri 2 + Vite + TypeScript, in `launcher/`.
 - **Crash diagnostics** (Performance, off by default): sets
   `VICTORY_D3D12_DRED=light`. It used to be always on; it turns on the
   texture book and indirect-draw notes (+512 MB of our own memory in 4
-  minutes, frames 10-15% slower), so it is only for chasing a GPU crash.
+  minutes, frames 10-15% slower), so it is only for chasing a GPU crash. It also picks the diagnostics
+  build (F9 captures); otherwise the launcher runs `targetelease`
+  (about 10% faster).
 - With no game path set: only the SET GAME PATH button; the sidebar says
   there is no game in the library; SETTINGS is hidden.
 - Art: only `northstar-logo.png` and the owner's `background.jpg` are in the
@@ -30,3 +32,9 @@ Tauri 2 + Vite + TypeScript, in `launcher/`.
 Run logs: `%LOCALAPPDATA%\com.zetsukae.northstarlaunchervi\play-*.log`.
 
 Related: [[Working rules]].
+
+- **Frame generation** (Graphics, since 2026-11-30): sets `VICTORY_FRAMEGEN=1`
+  when an FSR 4 upscaler setting is on and AMD's
+  `amd_fidelityfx_framegeneration_dx12.dll` (FidelityFX SDK v2.4.0,
+  `signedbin`, 29.7 MB, signed by AMD) is beside the upscaler in
+  `%LOCALAPPDATA%\victory\fidelityfx`. Off by default. See [[Debug switches]].

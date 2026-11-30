@@ -3796,6 +3796,15 @@ impl State {
             };
             #[cfg(feature = "diagnostics")]
             list.note_op(|| self.op_text(format!("draw {count}x{instances}"), false));
+            // Frame generation: the picture without the title's interface,
+            // right before the draw that lays the interface over it.
+            if crate::framegen::on()
+                && crate::pipeline::host_pipeline(self.pipeline as This)
+                    .is_some_and(|p| p.stages.iter().any(|s| s.shader.hash == crate::framegen::INTERFACE_PIXEL_SHADER))
+                && let Some(target) = self.targets.first().and_then(|&t| crate::resource::host_resource(t as This))
+            {
+                crate::framegen::hudless(&list.list, target);
+            }
             // SAFETY: an open list with everything set.
             unsafe {
                 list.list

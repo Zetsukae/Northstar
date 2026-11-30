@@ -8456,21 +8456,24 @@ impl<'a> Lower<'a> {
             // long picks no lane: a pixel program's `v_cmpx` discard there
             // discards nothing, a `v_cmp` is false in every lane (to find
             // which test of a program does harm).
-            if let Ok(keep) = std::env::var("VICTORY_KEEP_AT")
-                && let Some((len, offsets)) = keep.split_once(':')
-                && len.trim().parse() == Ok(self.x.native.code.len())
-                && offsets.split(',').any(|o| usize::from_str_radix(o.trim(), 16) == Ok(inst.machine.offset))
-            {
+            // Several programs: groups separated by `/`.
+            let named = |var: &str| {
+                std::env::var(var).is_ok_and(|groups| {
+                    groups.split('/').any(|group| {
+                        group.split_once(':').is_some_and(|(len, offsets)| {
+                            len.trim().parse() == Ok(self.x.native.code.len())
+                                && offsets.split(',').any(|o| usize::from_str_radix(o.trim(), 16) == Ok(inst.machine.offset))
+                        })
+                    })
+                })
+            };
+            if named("VICTORY_KEEP_AT") {
                 self.lane(inst, Some(false));
                 return Ok(());
             }
             // `VICTORY_PASS_AT=<code bytes>:<hex offset>,..`: the compare at
             // those offsets is true in every lane (a test forced to pass).
-            if let Ok(pass) = std::env::var("VICTORY_PASS_AT")
-                && let Some((len, offsets)) = pass.split_once(':')
-                && len.trim().parse() == Ok(self.x.native.code.len())
-                && offsets.split(',').any(|o| usize::from_str_radix(o.trim(), 16) == Ok(inst.machine.offset))
-            {
+            if named("VICTORY_PASS_AT") {
                 self.lane(inst, Some(true));
                 return Ok(());
             }

@@ -273,7 +273,12 @@ mod show {
     /// What is drawn: the counter's line, the menu's lines and the note.
     fn content() -> (Option<String>, Vec<String>, String) {
         let rate = SHOW_RATE.load(Relaxed).then(|| match victory_gpu::meter::rate() {
-            Some((fps, ms)) => format!("{fps:.0} FPS | {ms:.1} MS"),
+            // With frame generation: all frames shown, the title's own (*),
+            // and the milliseconds of the title's.
+            Some((fps, ms)) => match victory_gpu::framegen::generated_share() {
+                Some(share) => format!("{:.0} FPS | {fps:.0}* FPS | {ms:.1} MS", fps * (1.0 + share)),
+                None => format!("{fps:.0} FPS | {ms:.1} MS"),
+            },
             None => "-- FPS | -- MS".into(),
         });
         let menu = if MENU.load(Relaxed) { LINES.iter().map(|&l| line_text(l)).collect() } else { Vec::new() };

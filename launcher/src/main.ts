@@ -517,6 +517,7 @@ type GameSettings = {
   memorySaver: boolean;
   crashDiagnostics: boolean;
   upscaler: string;
+  frameGeneration: boolean;
 };
 
 const settingsForm = requireElement<HTMLFormElement>("#settings-form");
@@ -540,6 +541,7 @@ function fillSettings(settings: GameSettings): void {
   field<HTMLInputElement>("memorySaver").checked = settings.memorySaver;
   field<HTMLInputElement>("crashDiagnostics").checked = settings.crashDiagnostics;
   field<HTMLSelectElement>("upscaler").value = settings.upscaler;
+  field<HTMLInputElement>("frameGeneration").checked = settings.frameGeneration;
 }
 
 function readSettings(): GameSettings {
@@ -553,6 +555,7 @@ function readSettings(): GameSettings {
     memorySaver: field<HTMLInputElement>("memorySaver").checked,
     crashDiagnostics: field<HTMLInputElement>("crashDiagnostics").checked,
     upscaler: field<HTMLSelectElement>("upscaler").value,
+    frameGeneration: field<HTMLInputElement>("frameGeneration").checked,
   };
 }
 
@@ -874,6 +877,12 @@ const SETTING_ROWS: SettingRow[] = [
     section: "Graphics",
   },
   {
+    name: "frameGeneration",
+    label: "Frame generation",
+    help: "AMD frame generation: shows a frame made between each two the game renders, for smoother motion. Only with an FSR 4 upscaler setting, and AMD's amd_fidelityfx_framegeneration_dx12.dll in %LOCALAPPDATA%\\victory\\fidelityfx. Fast motion can leave faint trails at low frame rates.",
+    section: "Graphics",
+  },
+  {
     name: "waterRays",
     label: "Water reflections",
     help: "Screen-space reflections on water and wet ground. If characters glitch while water is in view, turn this off.",
@@ -908,7 +917,7 @@ const SETTING_ROWS: SettingRow[] = [
   {
     name: "crashDiagnostics",
     label: "Crash diagnostics",
-    help: "Records where a GPU crash happens, for bug reports. Uses more memory and slows the game a little: leave off unless asked.",
+    help: "Runs the diagnostics build: records where a GPU crash happens and enables F9 frame captures, for bug reports. Uses more memory and runs about 10% slower: leave off unless asked.",
     section: "Performance",
   },
 ];
