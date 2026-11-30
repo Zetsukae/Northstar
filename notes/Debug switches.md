@@ -68,3 +68,7 @@ Related: [[Shader translation]], [[GPU heap and textures]].
   written, R9G9B9E5_SHAREDEXP read (`texture.rs`, through a buffer):
   a direct texture copy (allowed for that pair) or format casting could
   halve or remove them.
+- 2026-11-30: alias copies of that pair are now one direct texture copy
+  (`texture::copies_directly`, `VICTORY_ALIAS_DIRECT=0` for the old way):
+  3.9 -> 1.45 ms a frame for the same 85 copies, the longest 0.53 ->
+  0.09 ms (run gputime3); GPU test `alias_copy_tests` checks it bit for bit.
