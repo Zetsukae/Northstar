@@ -153,3 +153,17 @@ erratic (42-78 ms, a 413 ms spike): the work piles up at landings. Off.
   preludes cannot be merged or moved ahead. The "37 us a list" floor was
   the timing mode's (each list run and waited alone); in play they share a
   batch with the title's lists. Not pursued.
+
+## Merging indirect calls: not possible as the title binds (2026-11-30)
+
+The owner's captures (frames 10874, 5469: 10,667 and 19,884 one-record
+indirect calls): no two neighbouring calls in a list are identical once the
+record address is set aside. 55-63% of neighbours share pipeline and
+targets but differ in `u9`/`u10` (descriptor tables: a block of the heap
+per draw), `u13` (root constant), `root2`/`root3` (root views), `u14`.
+ExecuteIndirect can change constants and root views per command but not
+descriptor tables, so these cannot become one call without making every
+translated shader bindless (heap indices as per-draw constants, new root
+signatures, a pass writing merged arguments): a redesign with an uncertain
+gain on the card (each draw keeps its own state). Not pursued.
+Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
