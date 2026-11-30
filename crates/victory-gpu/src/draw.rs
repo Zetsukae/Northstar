@@ -4233,6 +4233,13 @@ impl State {
         if kind == MESH {
             self.mesh_scissor(list, false);
         }
+        // Diagnostics: what the record held as the call ran (one record).
+        #[cfg(feature = "diagnostics")]
+        if max == 1 && counter.is_none() {
+            crate::capture::note_record(&list.list, &bounded, at, 4, || {
+                format!("kind {kind} at {arguments:#x} {:?}", p.name)
+            });
+        }
         if kind == DISPATCH {
             self.buffers_written();
         } else {

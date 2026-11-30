@@ -5881,9 +5881,9 @@ impl<'a> Lower<'a> {
         let offset = inst.machine.offset;
         let name = inst.name();
         // Diagnostics (`VICTORY_DROP_AT=<code bytes>:<hex offset>,..`): the
-        // stores at those offsets of the program whose code is that long
-        // are left out, to find which write of a program does harm.
-        if (name.contains("store") || name.contains("atomic"))
+        // stores and exports at those offsets of the program whose code is
+        // that long are left out, to find which write of a program does harm.
+        if (name.contains("store") || name.contains("atomic") || name == "exp")
             && let Ok(drop) = std::env::var("VICTORY_DROP_AT")
             && let Some((len, offsets)) = drop.split_once(':')
             && len.trim().parse() == Ok(self.x.native.code.len())
@@ -8451,6 +8451,29 @@ impl<'a> Lower<'a> {
             return Ok(());
         }
         if let Some(rest) = name.strip_prefix("v_cmp_").or(name.strip_prefix("v_cmpx_")) {
+            // Diagnostics (`VICTORY_KEEP_AT=<code bytes>:<hex offset>,..`):
+            // the compare at those offsets of the program whose code is that
+            // long picks no lane: a pixel program's `v_cmpx` discard there
+            // discards nothing, a `v_cmp` is false in every lane (to find
+            // which test of a program does harm).
+            if let Ok(keep) = std::env::var("VICTORY_KEEP_AT")
+                && let Some((len, offsets)) = keep.split_once(':')
+                && len.trim().parse() == Ok(self.x.native.code.len())
+                && offsets.split(',').any(|o| usize::from_str_radix(o.trim(), 16) == Ok(inst.machine.offset))
+            {
+                self.lane(inst, Some(false));
+                return Ok(());
+            }
+            // `VICTORY_PASS_AT=<code bytes>:<hex offset>,..`: the compare at
+            // those offsets is true in every lane (a test forced to pass).
+            if let Ok(pass) = std::env::var("VICTORY_PASS_AT")
+                && let Some((len, offsets)) = pass.split_once(':')
+                && len.trim().parse() == Ok(self.x.native.code.len())
+                && offsets.split(',').any(|o| usize::from_str_radix(o.trim(), 16) == Ok(inst.machine.offset))
+            {
+                self.lane(inst, Some(true));
+                return Ok(());
+            }
             let r = if v.dpp.is_some() {
                 Err("a compare with DPP")
             } else {

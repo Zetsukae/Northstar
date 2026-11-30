@@ -232,8 +232,16 @@ pub(crate) fn land(back: &Back) {
         // SAFETY: the subresource's part of the mapped buffer.
         let linear = unsafe { std::slice::from_raw_parts(data.cast::<u8>().add(footprint.Offset as usize), len) };
         if let Err(e) = back.layout.tile(&mut tiled, mip, slice, linear, pitch, pitch * rows as usize) {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| tracing::warn!(?e, mip, slice, "a texture copied back could not be tiled"));
+            // Once per kind, with what the kind is: the title's CPU never sees
+            // what the GPU wrote into such a texture.
+            static KINDS: Mutex<Vec<(u32, u32, u32, String)>> = Mutex::new(Vec::new());
+            let d = &back.layout.desc;
+            let kind = (d.width, d.height, d.element_bytes, format!("{:?}", d.swizzle));
+            let mut kinds = KINDS.lock().unwrap_or_else(|e| e.into_inner());
+            if !kinds.contains(&kind) {
+                tracing::warn!(?e, mip, slice, width = d.width, height = d.height, element_bytes = d.element_bytes, swizzle = ?d.swizzle, "a texture copied back could not be tiled: the title's CPU does not see what the GPU wrote into it");
+                kinds.push(kind);
+            }
             // SAFETY: mapped above.
             unsafe { back.buffer.Unmap(0, None) };
             return;

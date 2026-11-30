@@ -387,6 +387,95 @@ pub(crate) fn save_read_back(
     }
 }
 
+/// Indirect records the frames being listed ran, as clamped: (frame, the
+/// op's text, a readback buffer of the record's words), read when the frame
+/// is presented ([`dump_records`]).
+#[cfg(feature = "diagnostics")]
+static RECORDS: std::sync::Mutex<Vec<(u64, String, ID3D12Resource)>> = std::sync::Mutex::new(Vec::new());
+
+/// For a frame being listed ([`listed`]): records into `list` a copy of the
+/// `words` words of the indirect record at `at` of `args` (in the indirect
+/// argument state, left so), to be written to `frame-<n>-indirect.txt` with
+/// `what` when the frame is presented. Says how many groups or vertices an
+/// indirect call really ran, which the ops listing cannot.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn note_record(
+    list: &ID3D12GraphicsCommandList,
+    args: &ID3D12Resource,
+    at: u64,
+    words: u32,
+    what: impl FnOnce() -> String,
+) {
+    let frame = crate::queue::presented() + 1;
+    if !listed(frame) || folder().is_none() {
+        return;
+    }
+    let Some(host) = crate::host::host() else { return };
+    let heap = D3D12_HEAP_PROPERTIES {
+        Type: D3D12_HEAP_TYPE_READBACK,
+        ..Default::default()
+    };
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: 256,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        ..Default::default()
+    };
+    let mut buffer: Option<ID3D12Resource> = None;
+    let indirect = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+    let copy = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    // SAFETY: plain creation; an open list and live buffers; the record lies
+    // in `args` (the clamp wrote it there).
+    unsafe {
+        if host
+            .device
+            .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut buffer)
+            .is_err()
+        {
+            return;
+        }
+        let Some(buffer) = buffer else { return };
+        list.ResourceBarrier(&[crate::host::transition(args, indirect, copy)]);
+        list.CopyBufferRegion(&buffer, 0, args, at, u64::from(words.min(64)) * 4);
+        list.ResourceBarrier(&[crate::host::transition(args, copy, indirect)]);
+        RECORDS.lock().unwrap_or_else(|e| e.into_inner()).push((frame, what(), buffer));
+    }
+}
+
+/// Writes the records [`note_record`] kept for `frame` (every submission
+/// has run).
+#[cfg(feature = "diagnostics")]
+fn dump_records(frame: u64) {
+    use std::io::Write;
+    let records: Vec<_> = {
+        let mut all = RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+        let (mine, rest) = std::mem::take(&mut *all).into_iter().partition(|r| r.0 == frame);
+        *all = rest;
+        mine
+    };
+    let (Some(folder), false) = (folder(), records.is_empty()) else { return };
+    let Ok(mut file) = std::fs::File::create(folder.join(format!("frame-{frame}-indirect.txt"))) else {
+        return;
+    };
+    for (_, what, buffer) in records {
+        let mut data = std::ptr::null_mut();
+        // SAFETY: the copy has run; 16 words of a 256-byte readback buffer.
+        let words = unsafe {
+            if buffer.Map(0, None, Some(&mut data)).is_err() {
+                continue;
+            }
+            let words = std::slice::from_raw_parts(data.cast::<u32>(), 4).to_vec();
+            buffer.Unmap(0, None);
+            words
+        };
+        let _ = writeln!(file, "{words:?} {what}");
+    }
+}
+
 /// With `VICTORY_DUMP_TARGETS` set: title textures the frames listed in
 /// `VICTORY_CAPTURE_FRAMES` render to or write, in first-use order, saved
 /// at that frame's present as `frame-<n>-<i>-<resource>-<w>x<h>-f<format>.png`
@@ -419,6 +508,8 @@ pub(crate) fn note_target(resource: crate::object::This) {
 /// At the present of frame `frame`: saves the noted targets.
 pub(crate) fn dump_targets(frame: u64) {
     use std::sync::atomic::Ordering::Relaxed;
+    #[cfg(feature = "diagnostics")]
+    dump_records(frame);
     let targets = std::mem::take(&mut *TARGETS.lock().unwrap_or_else(|e| e.into_inner()));
     let Some(host) = crate::host::host() else { return };
     for (i, (resource, copy)) in targets.iter().enumerate() {

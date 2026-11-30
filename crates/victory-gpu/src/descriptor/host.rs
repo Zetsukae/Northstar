@@ -3298,11 +3298,23 @@ impl HostHeap {
             if self.made.get(index).unwrap_or(0) == key {
                 continue;
             }
-            let Some(View::Placed(false, resource, _)) = view_at(i, generation) else { continue };
+            let Some(view) = view_at(i, generation) else { continue };
+            let View::Placed(false, resource, _) = &view else { continue };
             if resource[0] == 1 {
                 continue;
             }
-            if self.mirror(index, handle, false).is_some() {
+            // One whose host texture the title has filled is made at once,
+            // as for a draw: left for later, it waited for a flip after its
+            // upload that never came, and the terrain's pixel shader read a
+            // null view for the whole run (its lookup slots 16384 and 18688,
+            // 2026-11-29). Those without a host texture yet are left to the
+            // draws that read them.
+            let filled = matches!(
+                placed_texture(&view),
+                Some(View::Shader(texture, _)) if crate::resource::host_resource(texture as crate::object::This)
+                    .is_some_and(crate::texture::title_written)
+            );
+            if self.mirror(index, handle, filled).is_some() {
                 remade += 1;
             }
         }

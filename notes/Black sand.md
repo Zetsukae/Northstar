@@ -1,0 +1,203 @@
+# Black sand (known issue, parked 2026-11-30)
+
+> [!summary] Where it stands
+> The near-camera ground by the water is never drawn by the terrain's
+> colour pass: its indirect draws run **0 mesh groups**. The depth
+> pre-pass still draws it, so it shows black (or the water shows through
+> without the pre-pass). With **every** test of the meshlet cull switched
+> off, 28 of 124 terrain draws still ran 0 groups: those tiles reach the
+> cull with a meshlet count of 0 (the first dword of their per-tile bounds
+> buffer, a heap slot picked by index) or never get a record at all. So it
+> is a **data delivery** problem upstream of the culling, not a culling or
+> shader-translation one. Start there: read, in a captured frame, the
+> per-tile records (`CS_BatchCullBatchCSMeshlets` 4fb41636 reads 16-byte
+> records from table `s0+16`; word0 & 0x1fffff = bounds buffer heap slot,
+> word1 & 0x1fffff = instance slot, draw index = (word2 >> 24) << 10 |
+> word1 >> 22) and the bounds buffer's first dword in title memory for the
+> zero-count draws; check the host heap slot for that buffer.
+> See also [[Distant trees and shadows]]: geometry missing beyond a
+> distance may share the cause.
+
+The ground near the camera by the water draws black, with smooth edges
+that follow the terrain's contours and a dithered band where it meets ground
+that draws correctly.
+
+## What a capture shows (F9, `VICTORY_DUMP_TARGETS`)
+
+- In the G-buffer, albedo (f27) and normals (f28) hold **nothing** there;
+  depth (f19) does. The far ground is written.
+- The terrain's G-buffer draws: mesh `df4b2c7798c14c90` + pixel
+  `d9fcb8a4425fc59b` (most of it) and mesh `a6a6702e5c2a8ba9` + pixel
+  `43fc2af1f70920f1`. Depth test: on, writes, "greater or equal" (reversed
+  Z). Several depth-only mesh passes run before them (e.g.
+  `cf9ea039f3cdb04d` x28, `3ce73e45a9c34935` x15).
+- The TAA disocclusion masks mark the same region.
+
+## Log
+
+- **2026-11-29** Two lookup textures the terrain pixel shader picks by index
+  (heap slots 16384 and 18688, 16xN half floats) were never made on the
+  host: the background heap audit left them for later, and the "show after
+  the upload" flip never made them. Fixed: the audit makes a slot whose host
+  copy the title filled at once (`HostHeap::audit`). Both slots are made
+  now. **The ground stays black**, so that was not (all of) it.
+- **2026-11-29** The pixel shader has four discards (`v_cmpx` at 0xa4,
+  0x380, 0x6c0, 0x6f8 of its 2368 bytes: an object fade, a distance fade on
+  POS_W, and two tests of the albedo's alpha by mip level). With all four
+  off (`VICTORY_KEEP_AT=2368:a4,380,6c0,6f8`; the switch does change the
+  translation) the ground **stays black**: not the discards.
+- **2026-11-29** Leaving out the depth-only passes
+  (`VICTORY_SKIP_PIPELINES=` the five `MS_VS_Transform_PositionOnly` and the
+  five ped variants): the near ground turns **transparent** instead of black
+  (the water shows through). So the colour pass never covers it at all; the
+  black came from the pre-pass's depth with no colour over it. The owner
+  also noticed: only near the camera, never from afar.
+- **2026-11-29** Why: the terrain mesh shaders (`MS_VS_TransformTerrainNormalTint`,
+  `df4b2c7798c14c90`, `a6a6702e5c2a8ba9`) output a clip distance (clip_cntl
+  0x400001: distance 0) that the pre-pass shaders do not. It is a hole
+  marker: `clip0 = (v10 < -5000) ? -1 : 0`, where `v10` is the vertex's
+  height, or -5001 for a hole. For vertices near the camera (`v37 > 0`) the
+  hole test samples a 2048x2048 RGBA8 map around the camera (table `s1+64`,
+  a texture object written through a UAV by the trail-map pass
+  `PS_TrailMapPathSegmentGrassFlatten` 8a19c1635d1d81d2): a texel of exactly
+  (1,1,1,0) marks a hole. Suspect: that map's contents on the host (never
+  written where it should be, or written / initialised differently).
+- **2026-11-29** The clip-distance export left out
+  (`VICTORY_DROP_AT=22080:5558`; `DROP_AT` now drops exports too): still
+  missing (weak test: an unwritten clip distance is undefined). Then the hole
+  compare itself forced false (`VICTORY_KEEP_AT=22080:5390`; `KEEP_AT` now
+  takes plain `v_cmp` too; the translation changes, checked offline): **still
+  missing**. So the hole test is ruled out. The mesh shader's primitive
+  export culls only bad indices.
+- **2026-11-30** New lead: the same near-camera block (`v_cmpx_lt_f32 exec,
+  0, v37` at 0xc14; `v37` = clamp(1 - distance/...), a nearness weight)
+  also reads the trail map's blue channel x8 x `v37` as a "flatten" amount
+  that displaces the vertex. Wrong map contents would push the near ground
+  down under the water: black with the depth pre-pass (its depth, no
+  colour), water showing through without it. Test:
+  `VICTORY_KEEP_AT=22080:c14,5390` (block and hole test off).
+  Result: **still missing**. The near-camera block is ruled out.
+- **2026-11-30 (next)** The launcher turns on `VICTORY_INDIRECT_WINDOW=1`
+  and `VICTORY_INDIRECT_BATCH=2` (indirect records clamped ahead, in windows
+  and batches; `crate::indirect::bound_ahead` empties records that "ask for
+  more than can run"). The log's indirect counters read 0 in that mode, so
+  they say nothing. Test: both off.
+  Result: **still missing**. Not the indirect windows or batches.
+- **2026-11-30** Note: there are two terrain colour pairs; every switch so
+  far touched only `df4b2c77`/`d9fcb8a4` (the PS switch also hit
+  `43fc2af1`, same 2368-byte length). The other mesh shader,
+  `a6a6702e5c2a8ba9` (14592 B), is untested. New diagnostic: in listed
+  frames (F9), every one-record indirect call's record as it ran is written
+  to `frame-N-indirect.txt` (`capture::note_record`), to see whether the
+  near terrain draws get any mesh groups.
+- **2026-11-30 FOUND where:** `frame-4539-indirect.txt`: 36 of 46 terrain
+  colour draws (`df4b2c77`) and all `a6a6702e` draws ran **0 mesh groups**;
+  the depth pre-pass draws all ran. Their records (0x3d50b620..0x3d50c1f0,
+  16 bytes each) are written by `CS_PackInstances` c1488f48 and then
+  `CS_BatchCullBatchCSMeshlets` 4fb41636 (op 188), which culls against the
+  512x256 R32F depth pyramid (texture object 0x20108564e50) of the frame
+  before. The pyramid is built by `CS_InitDepthPyramid4x4` 731d3da2, then
+  `CS_InitDepthPyramidWithCpuOcclusion4x4` ec68a4e8 + `CS_DepthPyramid4`
+  82849f7a + `CS_DepthPyramid1` 823508a8. The CPU-occlusion pass reads a
+  128x72 R32F **placed texture the title's CPU rewrites every frame**
+  (0xd5cac0000). Suspect: the host copy of it is stale (texture pass
+  uploads title-filled textures when it sees writes, rechecks rarely), so
+  the occlusion is from another camera position and culls visible ground.
+  Test: `VICTORY_SKIP_PIPELINES=ec68a4e805ecba26`. Result: **still
+  missing**; the capture (frame 5603) has no such pass and 60 of 125
+  terrain draws still ran 0 groups. Not the CPU occlusion.
+- **2026-11-30 (next)** Skip the cull pass itself
+  (`VICTORY_SKIP_PIPELINES=4fb416369fc50b6e`): if the ground comes back,
+  the culling decision is wrong (pyramid, tile bounds, or the cull
+  shader's translation); if the draws then run 0 groups everywhere,
+  `CS_PackInstances` leaves the counts to the cull pass.
+  Result: **still missing**; capture frame 3569 has no cull pass and still
+  31 of 121 terrain draws ran 0 groups. So the zeros come before the GPU
+  culls: `CS_PackInstances` packs them from a 280-byte instance list the
+  title's CPU writes. Suspect: the CPU culls those tiles itself, reading
+  something the GPU wrote that never reaches title memory here (texture
+  copy-back, `texback.rs`, covers only the kinds in `VICTORY_TEXTURE_BACK`).
+- **2026-11-30** Test: the depth pyramid kinds copied back too
+  (`VICTORY_TEXTURE_BACK=<defaults>,512x256f41,1024x512f41`): **still
+  missing**.
+- **2026-11-30** `CS_PackInstances` (c1488f48) does no culling: per listed
+  tile, `groups = ceil(count / 2^shift)` of a count already in the record.
+  No GPU pass writes those counts (only PackInstances' UAV covers them), so
+  the **title's CPU writes 0** for the near tiles: CPU-side culling. The
+  128x72 R32F occlusion image is written by no GPU pass either: the CPU
+  rasterises its own occluders. Lead: one texture kind copied back to the
+  CPU (`texback.rs`) fails every time ("could not be tiled e=Unsupported":
+  an XOR swizzle mode, which `Layout::addressable` does not support), so
+  the CPU never sees it. If it is the ocean height map, the CPU has wrong
+  water heights (matches the old "water as a wall", "walking on the sea
+  floor" bugs) and the water may occlude the beach. The warning now names
+  the kind.
+- **2026-11-30** Launch: the kind is **256x256, 4-byte texels (R32F, the
+  ocean height map), swizzle 27 = `64KB_R_X`**. The GDK doc
+  `features/graphics/scarlett-tex-layouts.md` says pipe-XOR modes (`_X`,
+  `_T`) have patterns specific to the hardware (Anaconda vs Lockhart);
+  `victory-formats` only has the non-XOR patterns from addrlib's
+  `gfx10SwizzlePattern.h`. Real fix: add the `_X` patterns for Series X.
+  Quick test first: `VICTORY_TEXBACK_FLAT=1` fills such a texture with the
+  mean of what the GPU wrote (one value is right in any layout: a calm sea
+  at the right height). Result: **still missing**, and the map's mean was
+  1,000,000 (a "far" fill, not heights); it failed only on the first
+  copy-back, later ones landed. Not the cause; the fill was removed (the
+  warning that names the kind stays).
+- **2026-11-30** Occlusion queries: answered "visible" always
+  (`list.rs` `resolve_queries`), so not them. Rereading the cull-skip run:
+  with `CS_BatchCullBatchCSMeshlets` skipped the near tiles stayed 0
+  because that pass is what fills their counts; the GPU cull is still the
+  one writing 0. Test: skip all four depth pyramid passes
+  (731d3da2, ec68a4e8, 82849f7a, 823508a8). Result: **still missing**,
+  44 of 50 terrain draws at 0 with the cull pass running. Not the pyramid.
+- **2026-11-30** Read `CS_BatchCullBatchCSMeshlets` (4fb41636, 9856 B):
+  one thread per meshlet; a visible one does `buffer_atomic_add 1` into its
+  draw record, so 0 = every meshlet culled. Bounds (sphere centre, radius
+  `v1`) come from a per-tile buffer whose descriptor is **picked by index
+  from the heap** (`s_load_dwordx4 s[24:27], s[8:9], (s28 & 0x1fffff) << 5`).
+  Radius `v1 <= 0` skips the frustum tests and leaves `v8 = 0` = culled. So
+  a null host slot (zeros) culls the whole tile. Host buffer views are made
+  only when a draw reads them through a table (`mirror`'s `later`); the
+  audit skips buffers. Test: `VICTORY_HEAP_AUDIT_BUFFERS=1` (audit makes
+  buffer views as for a draw). Result: **still missing** (1M slots made, 40
+  of 129 terrain draws at 0). Not empty bounds.
+- **2026-11-30** The cull's occlusion block: box corners projected; if in
+  front of the near plane (`v_cmpx_gt_f32 exec, 1.0, v1` at 0x87c) the
+  pyramid is read with `image_gather4_l` (an explicit level; the translator
+  already does four loads at that level, since D3D12's Gather has none),
+  else visible. Test: `VICTORY_KEEP_AT=9856:87c` (occlusion test off, the
+  frustum test stays). Result: **still missing** (29 of 39 at 0).
+- **2026-11-30** Other gates in the cull: the meshlet count `s7` (first
+  dword of the per-tile bounds buffer, a heap slot: `s[8:9]` is the
+  ResourceHeap, user data 8) bounds the threads; and a normal-cone
+  (backface) test for meshlets that carry a cone (`v_cmpx_ne_u32 exec, 0,
+  v8` at 0x43c; `v10 = -1` = visible). Test: `VICTORY_KEEP_AT=9856:43c`
+  (cone test off). Result: **still missing**.
+- **2026-11-30 last try** Every test of the cull off at once:
+  `VICTORY_PASS_AT=9856:4c4,568,5cc,630,68c` (new switch: those compares
+  true in every lane; the frustum chain passes) and
+  `VICTORY_KEEP_AT=9856:43c,87c` (cone and occlusion off). A tile still at
+  0 groups then reads a meshlet count of 0 from its bounds buffer.
+  Result: **still missing**; frame 4572: 28 of 124 terrain draws at 0
+  groups. Parked as a known issue (see the summary at the top).
+- **Earlier plan:** the owner's F9 capture of that last run is in
+  `%LOCALAPPDATA%\victory\captures` (newest frame). Ideas, in order:
+  1. Check whether the near terrain draws are there at all in the colour
+     pass: compare the indirect arguments (mesh group counts at the
+     `at 0x...` addresses) of the colour pass and the depth pre-pass. Near
+     tiles may get zero groups from a culling compute pass of their own.
+  2. Other near-camera paths in the mesh shader (`v37 > 0` block at 0xc14,
+     the loop at label_4BD0) that could give NaN positions.
+  3. Whether the near tiles use a draw or pipeline that is dropped (none
+     were seen refused in the log).
+
+## Ruled out earlier
+
+The serialized pipelines of device method 0x1c8 (111 of 115 sampled exist
+with the same shaders), the trail map, tiled weathering, the water's ray
+pre-pass, the view sweep, the memory saver, code-table loads, ray tracing,
+the 64x64 wind textures, the stale-view rule.
+
+Related: [[GPU heap and textures]], [[Shader translation]],
+[[Debug switches]].

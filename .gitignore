@@ -80,3 +80,8 @@ Thumbs.db
 # Microsoft GDKX documentation and samples the user keeps here for reference
 # (proprietary, never committed): docs/gdkx/docs, docs/gdkx/samples.
 /docs/gdkx/
+
+# Obsidian: per-user window layout and caches of the notes/ vault
+/notes/.obsidian/workspace*.json
+/notes/.obsidian/cache
+/notes/.trash/
