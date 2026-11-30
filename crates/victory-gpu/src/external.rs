@@ -43,6 +43,28 @@ impl Recording<'_> {
     pub fn commands(&self) -> &ID3D12GraphicsCommandList {
         &self.0.list
     }
+
+    /// Frame generation (`VICTORY_FRAMEGEN=1`): copies an upscaled frame's
+    /// depth and motion vectors (host textures in the host states given,
+    /// with their FidelityFX descriptions) for the next present to generate
+    /// from, once this list is submitted. Nothing when it is off.
+    pub fn hold_for_frame_generation(
+        &self,
+        depth: (&ID3D12Resource, u32, [u32; 8]),
+        motion: (&ID3D12Resource, u32, [u32; 8]),
+        frame: crate::framegen::Frame,
+    ) {
+        use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_STATES;
+        let state = |s: u32| D3D12_RESOURCE_STATES(s as i32);
+        if let Some(submitted) = crate::framegen::hold(
+            self.commands(),
+            (depth.0, state(depth.1), depth.2),
+            (motion.0, state(motion.1), motion.2),
+            frame,
+        ) {
+            self.0.defer_host(submitted);
+        }
+    }
 }
 
 /// The producer recorded its output on the host's command list.

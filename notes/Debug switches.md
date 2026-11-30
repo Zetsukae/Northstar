@@ -211,3 +211,13 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   3,952 -> 3,849 MB (over 3,395 MB), private 29.7 -> 29.3 GB, held in RAM
   22.6 -> 21.8 GB, free RAM 1.15 -> 1.21 GB, frames the same. Now on by
   default (`=0`: windows of root views from the 4 MiB line, as before).
+- Frame generation (`VICTORY_FRAMEGEN=1`, `framegen.rs`, with FSR on):
+  AMD's analytical generator (FSR 3.1.6; `VICTORY_FRAMEGEN_ML=1` the ML
+  one, which wants a camera pose we do not give). Diagnostics:
+  `VICTORY_FRAMEGEN_ONLY_MADE=1` shows only the made frames,
+  `VICTORY_FRAMEGEN_DEBUG=1` AMD's debug view in them. The owner's debug
+  view while driving (2026-11-30): the title's motion vectors and AMD's
+  own optical flow agree (forward motion split left and right, the car
+  apart), depth plausible: the inputs are right. Ghosts behind the car
+  at ~14-17 native fps are the generator's limits at that rate. The HUD
+  is still made between frames (no HUD-less picture given).

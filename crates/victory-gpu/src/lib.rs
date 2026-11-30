@@ -105,6 +105,8 @@ mod tdr;
 mod texture;
 pub mod timeline;
 #[cfg(windows)]
+pub mod framegen;
+#[cfg(windows)]
 pub mod titlewrite;
 #[cfg(windows)]
 mod upload;

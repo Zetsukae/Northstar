@@ -642,6 +642,8 @@ fn record_dispatch(
     // Alive for the call (the list holds them too).
     let mut textures = Vec::new();
     let mut backing_extents = [None; 7];
+    // The host textures and host states of the inputs, for frame generation.
+    let mut hosted: [Option<(windows::Win32::Graphics::Direct3D12::ID3D12Resource, u32)>; 7] = Default::default();
     for (index, r) in dispatch.resources.iter_mut().enumerate() {
         if r.resource.is_null() {
             continue;
@@ -688,6 +690,7 @@ fn record_dispatch(
             return PARAMETER;
         }
         r.resource = texture.as_raw();
+        hosted[index] = wanted.map(|w| (texture.clone(), w));
         textures.push(texture);
     }
     once!(info, formats = ?textures.iter().map(|t| {
@@ -699,6 +702,28 @@ fn record_dispatch(
     let code = unsafe { (host.dispatch)(context, &raw mut dispatch.header) };
     if code == OK {
         victory_gpu::external::output_written(output);
+        // Frame generation (`VICTORY_FRAMEGEN=1`) keeps copies of the depth
+        // and motion vectors for the next present. The settings after the
+        // sizes: sharpening, sharpness, frame time, pre-exposure, reset,
+        // near, far, vertical field of view, metres per unit, flags.
+        let f = |i: usize| f32::from_bits(dispatch.settings[i]);
+        if let (Some((depth, depth_state)), Some((motion, motion_state))) = (&hosted[1], &hosted[2]) {
+            list.hold_for_frame_generation(
+                (depth, *depth_state, dispatch.resources[1].description),
+                (motion, *motion_state, dispatch.resources[2].description),
+                victory_gpu::framegen::Frame {
+                    jitter: dispatch.jitter,
+                    motion_scale: dispatch.motion_scale,
+                    render_size: dispatch.render_size,
+                    frame_ms: f(2),
+                    reset: dispatch.settings[4] & 0xff != 0,
+                    near: f(5),
+                    far: f(6),
+                    fov: f(7),
+                    meters: f(8),
+                },
+            );
+        }
         ctx.first_dispatch.call_once(|| {
             tracing::info!(render = ?dispatch.render_size, output = ?output_size, ?backing_extents,
                 jitter = ?dispatch.jitter, motion_vector_scale = ?dispatch.motion_scale,
