@@ -82,3 +82,6 @@ Related: [[Shader translation]], [[GPU heap and textures]].
   lines: most big copied ranges) cannot be opened: its section is made
   `SEC_RESERVE`, which `OpenExistingHeapFromFileMapping` refuses
   (`inplace.rs`). Opening it would need the pool made `SEC_COMMIT`.
+- `VICTORY_INPLACE=1` A/B (runs inA/inB, GPU-bound spawn, ~97% busy):
+  copies 49-60 -> 38-48 MB a frame, frame ~46-51 -> ~44-47 ms. Visual
+  check by the owner pending before it becomes a launcher default.
