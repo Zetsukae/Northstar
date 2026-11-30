@@ -146,3 +146,10 @@ device-removed tracing, direct alias copies): a steady 41-46 ms a frame
 (~22 fps), GPU ~78% busy, against ~53 ms (~19 fps) in the morning.
 `VICTORY_FILL_TITLE=2` again: waiting for flights 25 -> 6 ms, but frames
 erratic (42-78 ms, a 413 ms spike): the work piles up at landings. Off.
+- Our GPU lists (preludes, ~73 a frame): a prelude holds the transitions
+  that bring each texture to the state its list starts in, twin copies and
+  texture uploads (`host.rs` `prelude`); it must run right before its own
+  list (its transitions follow how the list before left each texture), so
+  preludes cannot be merged or moved ahead. The "37 us a list" floor was
+  the timing mode's (each list run and waited alone); in play they share a
+  batch with the title's lists. Not pursued.
