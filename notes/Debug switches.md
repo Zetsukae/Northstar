@@ -121,3 +121,16 @@ blocks (2.98 million under 4 KiB); texture staging 0.7 GB; shared with the
 card 12.0 GB. Leads, by RAM per effort: find the 3 million small blocks
 (`VICTORY_HEAP_SITES`); one copy for overlapping windows; windows backed
 only where copied.
+
+## Who holds the small blocks (heap sites, 2026-11-30)
+
+`VICTORY_HEAP_SITES=<file>` (`heapsites.rs`: one small block in 256
+followed from the allocator, its call stack kept; written at each memory
+line). The owner's drive: 3.45 million small blocks. The top holders:
+`book::note` (~365,000 blocks) and `book::made` via `host::name`, the
+texture book; `HostList::ran_indirect`, every indirect execution noted;
+then pipeline creation (`create_stream`, `GraphicsState::read` CStrings)
+and `descriptor::words_for` (BTreeMap of view shapes, ~230 MB). The book
+and the indirect notes are diagnostics, on whenever any device-removed
+tracing is (`book::on`: `dred_any()`), and the launcher sets
+`VICTORY_D3D12_DRED=light`: every session pays for them.
