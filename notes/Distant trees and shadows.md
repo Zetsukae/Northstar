@@ -76,3 +76,20 @@ cross-fade (TAA blends it), and the real faults are *where* it happens
 (near the player, so the LOD distances are short) and that it toggles
 (flicker): an LOD decision that flips between frames, e.g. one the CPU
 takes from GPU results (in title memory) that arrive late or never.
+
+## Captures kept for later (2026-11-30)
+
+The owner's F9 captures of one drive, moved to `%LOCALAPPDATA%\victory\captures-2026-11-30-bridge` (outside the
+repo; 3,887 files, 910 MB): each set is three frames, with the frame, its
+targets, `frame-N-ops.txt` and `frame-N-indirect.txt`.
+
+- 4141-4143: a street inland, near ground fine (a reference).
+- 5468-5470: driving along the shore: black sand by the water, trees half
+  drawn at the edge.
+- 10628-10630: on a bridge, the next zone looks right from afar.
+- 10873-10875: arriving in that zone: trees flicker, black sand.
+- 8192: an automatic capture of the same run.
+
+Comparing 10628-10630 (from afar) with 10873-10875 (arrived) in the
+`indirect` listings shows which GPU-driven draws lose their work as the
+zone becomes near.
