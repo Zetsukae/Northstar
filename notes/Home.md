@@ -17,6 +17,7 @@ the *why* here, not a copy of the code.
 
 ## Investigations
 
+- [[Water scramble]]: bodies scramble with water in view, only below 4K output (open)
 - [[Black sand]]: the ground by the water draws black (known issue, parked)
 - [[Distant trees and shadows]]: trees and shadows only near the player, flicker (known issue, parked)
 - [[In-game overlay#Freecam (shelved)|Freecam]]: shelved
