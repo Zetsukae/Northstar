@@ -177,7 +177,7 @@ pub(crate) fn write() {
         .filter(|&s| TABLE[s].hash.load(Relaxed) != 0)
         .map(|s| (TABLE[s].blocks.load(Relaxed), TABLE[s].bytes.load(Relaxed), TABLE[s].made.load(Relaxed), s))
         .collect();
-    sites.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    sites.sort_unstable_by_key(|s| std::cmp::Reverse(s.0));
     let mut text = format!(
         "sampled one in {EVERY} small blocks; {} sites; {} samples dropped; live blocks x{EVERY} for an estimate\n",
         sites.len(),

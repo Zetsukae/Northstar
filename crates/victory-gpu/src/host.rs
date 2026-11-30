@@ -1401,7 +1401,9 @@ fn prelude_pool() -> bool {
 /// the start (for the memory line).
 pub(crate) static PRELUDES: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
-/// Preludes waiting in [`SPARE_PRELUDES`] now.
+/// Preludes waiting in [`SPARE_PRELUDES`] now (for the memory line, of
+/// diagnostics builds).
+#[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
 pub(crate) fn spare_preludes() -> usize {
     SPARE_PRELUDES.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
@@ -10614,11 +10616,10 @@ fn make_window(width: u32, height: u32) -> windows::core::Result<HWND> {
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
                 let window = HWND(window as *mut _);
-                // SAFETY: our own window, shown and brought to the front.
-                unsafe {
-                    let _ = ShowWindow(window, SW_SHOW);
-                    let _ = SetForegroundWindow(window);
-                }
+                // Our own window, shown and brought to the front (inside the
+                // `unsafe` block above, as the closure is).
+                let _ = ShowWindow(window, SW_SHOW);
+                let _ = SetForegroundWindow(window);
             });
         }
         made

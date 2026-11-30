@@ -540,7 +540,7 @@ pub(crate) fn hold(
     let slot = s.next_held;
     // The first frames' values, to check what the generation is told.
     static SEEN: AtomicU64 = AtomicU64::new(0);
-    if SEEN.fetch_add(1, Ordering::Relaxed) % 600 == 0 {
+    if SEEN.fetch_add(1, Ordering::Relaxed).is_multiple_of(600) {
         // SAFETY: plain queries of live textures.
         let (dd, md) = unsafe { (depth.0.GetDesc(), motion.0.GetDesc()) };
         tracing::info!(
