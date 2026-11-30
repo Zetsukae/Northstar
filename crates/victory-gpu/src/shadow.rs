@@ -5370,16 +5370,18 @@ fn window_of(address: u64, end: u64, grid: u64) -> (u64, u64) {
 /// window is the cell's tail from the ask's step on ([`TAIL_STEP`]); an ask
 /// lower in the cell later makes a longer tail, which every ask from then
 /// on takes, and the shorter one goes when nothing holds it any more.
-/// shortcut: off unless `VICTORY_WINDOW_TAILS=1`. A longer tail is another
-/// host buffer than the shorter one: what was bound to the shorter stays
-/// right only because every list brings up to date the copy it bound
-/// (`draw.rs` keeps a root view's copy with its slot). It pays only
-/// together with `VICTORY_WINDOW_KB` below 4096: on the 4 MiB grid an ask
-/// with a length in the same cell makes the whole cell's window, and the
-/// tail is that.
+/// On unless `VICTORY_WINDOW_TAILS=0`. A longer tail is another host
+/// buffer than the shorter one: what was bound to the shorter stays right
+/// only because every list brings up to date the copy it bound (`draw.rs`
+/// keeps a root view's copy with its slot). On the 4 MiB grid an ask with a
+/// length in the same cell makes the whole cell's window, and the tail is
+/// that. Runs winA/winC (230 s standing, 4 MiB grid): windows 3,952 ->
+/// 3,849 MB, private 29.7 -> 29.3 GB, held in RAM 22.6 -> 21.8 GB, frames
+/// the same (~92-113 in 5 s both). With `VICTORY_WINDOW_KB=1024` as well
+/// (run winB) the finer windows lay over the longer ones: 1.6 GB in two.
 fn tails() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_TAILS").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("VICTORY_WINDOW_TAILS").is_none_or(|v| v != "0"))
 }
 
 /// Tails begin on multiples of this. A longer tail is a new host buffer,

@@ -207,3 +207,7 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   committed memory instead is closed: tile mappings into an opened heap
   remove the device (`inplace.rs`). So it is a rework of the window code
   by pages, not a switch.
+- `VICTORY_WINDOW_TAILS` alone, 4 MiB grid (run winC against winA): windows
+  3,952 -> 3,849 MB (over 3,395 MB), private 29.7 -> 29.3 GB, held in RAM
+  22.6 -> 21.8 GB, free RAM 1.15 -> 1.21 GB, frames the same. Now on by
+  default (`=0`: windows of root views from the 4 MiB line, as before).
