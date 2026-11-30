@@ -517,6 +517,7 @@ type GameSettings = {
   memorySaver: boolean;
   crashDiagnostics: boolean;
   upscaler: string;
+  frameGeneration: boolean;
 };
 
 const settingsForm = requireElement<HTMLFormElement>("#settings-form");
@@ -540,6 +541,7 @@ function fillSettings(settings: GameSettings): void {
   field<HTMLInputElement>("memorySaver").checked = settings.memorySaver;
   field<HTMLInputElement>("crashDiagnostics").checked = settings.crashDiagnostics;
   field<HTMLSelectElement>("upscaler").value = settings.upscaler;
+  field<HTMLInputElement>("frameGeneration").checked = settings.frameGeneration;
 }
 
 function readSettings(): GameSettings {
@@ -553,6 +555,7 @@ function readSettings(): GameSettings {
     memorySaver: field<HTMLInputElement>("memorySaver").checked,
     crashDiagnostics: field<HTMLInputElement>("crashDiagnostics").checked,
     upscaler: field<HTMLSelectElement>("upscaler").value,
+    frameGeneration: field<HTMLInputElement>("frameGeneration").checked,
   };
 }
 
@@ -871,6 +874,12 @@ const SETTING_ROWS: SettingRow[] = [
     name: "upscaler",
     label: "Upscaler",
     help: "AMD FSR 4 in place of the game's own upscaler: renders at a lower resolution and sharpens it up to 4K. Needs an RDNA 4 card and AMD's DLL in %LOCALAPPDATA%\\victory\\fidelityfx. Uses the Series X profile at 4K.",
+    section: "Graphics",
+  },
+  {
+    name: "frameGeneration",
+    label: "Frame generation",
+    help: "AMD frame generation: shows a frame made between each two the game renders, for smoother motion. Only with an FSR 4 upscaler setting, and AMD's amd_fidelityfx_framegeneration_dx12.dll in %LOCALAPPDATA%\\victory\\fidelityfx. Fast motion can leave faint trails at low frame rates.",
     section: "Graphics",
   },
   {

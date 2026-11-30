@@ -25,10 +25,12 @@
 //! way above, preparing at the present from copies, is the one the
 //! eikkapine/victory-amd fork takes (read for the idea; written anew).
 //!
-//! AMD's DLL offers two generators: the machine-learning one (its default,
-//! which wants the camera's position and axes, which we do not have) and
-//! the analytical one of FSR 3. The analytical one is asked for unless
-//! `VICTORY_FRAMEGEN_ML=1`.
+//! AMD's DLL offers two generators: the machine-learning one (4.0.2, its
+//! default) and the analytical one of FSR 3 (3.1.6). The machine-learning
+//! one is asked for (`VICTORY_FRAMEGEN_ML=0`: the analytical one): with
+//! the inputs right, the owner found it the better one (the analytical one
+//! left a ghost of the car being driven at 14-17 frames a second). It can
+//! take the camera's position and axes too, which we do not give.
 //!
 //! The structures below follow the SDK's headers of v2.4.0
 //! (`ffx_api.h`, `ffx_api_types.h`, `ffx_framegeneration.h`,
@@ -414,8 +416,9 @@ fn make(
     })
 }
 
-/// The generator asked for: AMD's analytical one (FSR 3's) unless
-/// `VICTORY_FRAMEGEN_ML=1`; `None` leaves the DLL's default.
+/// The generator asked for: AMD's machine-learning one unless
+/// `VICTORY_FRAMEGEN_ML=0` (then FSR 3's analytical one); `None` leaves the
+/// DLL's default.
 fn generator(functions: &Functions, device: &ID3D12Device) -> Option<u64> {
     let mut count: u64 = 8;
     let mut ids = [0u64; 8];
@@ -445,7 +448,7 @@ fn generator(functions: &Functions, device: &ID3D12Device) -> Option<u64> {
             (ids[i], name)
         })
         .collect();
-    let ml = std::env::var_os("VICTORY_FRAMEGEN_ML").is_some_and(|v| v == "1");
+    let ml = std::env::var_os("VICTORY_FRAMEGEN_ML").is_none_or(|v| v != "0");
     // The analytical generator is FSR 3's (a version 3.x); the ML one is 4.x.
     let pick = offered.iter().find(|(_, name)| if ml { !name.starts_with('3') } else { name.starts_with('3') });
     tracing::info!(?offered, chosen = ?pick, "frame generation: the generators AMD's DLL offers");

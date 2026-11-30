@@ -32,3 +32,9 @@ Tauri 2 + Vite + TypeScript, in `launcher/`.
 Run logs: `%LOCALAPPDATA%\com.zetsukae.northstarlaunchervi\play-*.log`.
 
 Related: [[Working rules]].
+
+- **Frame generation** (Graphics, since 2026-11-30): sets `VICTORY_FRAMEGEN=1`
+  when an FSR 4 upscaler setting is on and AMD's
+  `amd_fidelityfx_framegeneration_dx12.dll` (FidelityFX SDK v2.4.0,
+  `signedbin`, 29.7 MB, signed by AMD) is beside the upscaler in
+  `%LOCALAPPDATA%\victory\fidelityfx`. Off by default. See [[Debug switches]].

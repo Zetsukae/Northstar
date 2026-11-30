@@ -221,3 +221,9 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   apart), depth plausible: the inputs are right. Ghosts behind the car
   at ~14-17 native fps are the generator's limits at that rate. The HUD
   is still made between frames (no HUD-less picture given).
+- Frame generation, later the same day: with the inputs right, the owner
+  found AMD's ML generator (4.0.2) the better one, ghost of the car gone:
+  it is now the default (`VICTORY_FRAMEGEN_ML=0`: FSR 3.1.6). The HUD is
+  kept as drawn (a picture without it, copied right before the title's
+  interface draw, paired by the texture presented). In the launcher as
+  "Frame generation".

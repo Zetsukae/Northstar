@@ -79,6 +79,10 @@ struct Settings {
     /// `amd_fidelityfx_upscaler_dx12.dll` in [`fidelityfx_dir`]; renders
     /// for 4K on the Series X profile.
     upscaler: String,
+    /// AMD frame generation (`VICTORY_FRAMEGEN`): a frame made between each
+    /// two the game renders. Only with FSR, and AMD's
+    /// `amd_fidelityfx_framegeneration_dx12.dll` beside the upscaler.
+    frame_generation: bool,
 }
 
 /// Where AMD's upscaler DLL is looked for: `%LOCALAPPDATA%\victory\fidelityfx`.
@@ -103,6 +107,7 @@ impl Default for Settings {
             memory_saver: true,
             crash_diagnostics: false,
             upscaler: "off".to_string(),
+            frame_generation: false,
         }
     }
 }
@@ -677,6 +682,9 @@ async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Pl
     if let Some(dir) = &fsr {
         command.env("VICTORY_FSR_4K", &settings.upscaler);
         command.env("VICTORY_FIDELITYFX_DIR", dir);
+        if settings.frame_generation && dir.join("amd_fidelityfx_framegeneration_dx12.dll").is_file() {
+            command.env("VICTORY_FRAMEGEN", "1");
+        }
     }
     if let Some(dir) = victory.parent() {
         command.current_dir(dir);
