@@ -196,3 +196,14 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   gain: kept off. What would pay: one copy per byte (an ask takes or
   grows the window that holds its range instead of a new one beside it)
   and windows backed only where copied (~1.7 GB never filled at 4 MiB).
+- Windows backed only where copied: the card side works (probe
+  `a_reserved_buffer_takes_tiles_the_cpu_writes`, `tiles.rs`: a reserved
+  buffer takes 64 KiB tiles of a heap in the PC's memory that the CPU maps;
+  the owner's card, debug layer on, no message). The CPU side is the cost:
+  a window's bytes would no longer be one run of the CPU's memory (each
+  tile lies where the heap has room), and some 25 places in `shadow.rs`
+  and `land.rs` read and write a window through one pointer (refresh,
+  snapshots, compares, write-back, the wide threads). Opening lazily
+  committed memory instead is closed: tile mappings into an opened heap
+  remove the device (`inplace.rs`). So it is a rework of the window code
+  by pages, not a switch.
