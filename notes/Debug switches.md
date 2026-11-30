@@ -187,3 +187,12 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   30.2 GB; held in RAM 22.9 -> 19.8 GB; the PC's free RAM 866 -> 4,172 MB.
   Frames 39-44 ms (off) against 43-53 ms (on) in that pair: within the
   run-to-run spread seen in this spawn, to watch in play.
+- Window grid A/B (runs winA/winB, 230 s standing, `VICTORY_INPLACE=1`):
+  4 MiB grid: windows 3,952 MB over 3,596 MB of title memory, 2,271 MB of
+  their pages ever copied, private 29.7 GB, 1.1 GB free. `VICTORY_WINDOW_KB=1024`
+  with `VICTORY_WINDOW_TAILS=1`: windows 3,838 MB but over only 2,207 MB
+  (1.6 GB now in more than one window: the finer windows of slots stay
+  beside the longer ones lists take), private 29.5 GB, 1.2 GB free. No
+  gain: kept off. What would pay: one copy per byte (an ask takes or
+  grows the window that holds its range instead of a new one beside it)
+  and windows backed only where copied (~1.7 GB never filled at 4 MiB).
