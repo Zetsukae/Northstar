@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Northstar Launcher VI",
+  "productName": "Northstar Launcher",
   "version": "0.1.0",
   "identifier": "com.zetsukae.northstarlaunchervi",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Northstar Launcher VI",
+        "title": "Northstar Launcher",
         "width": 1280,
         "height": 760,
         "minWidth": 760,

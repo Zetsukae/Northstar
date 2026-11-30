@@ -18,6 +18,12 @@ function requireElement<T extends HTMLElement>(selector: string): T {
 const pathButton = requireElement<HTMLButtonElement>("#install-button");
 const pathLabel = requireElement<HTMLSpanElement>("#install-label");
 const playButton = requireElement<HTMLButtonElement>("#play-button");
+const playtimeLabel = requireElement<HTMLSpanElement>("#playtime");
+const closeGameDialog = requireElement<HTMLDialogElement>("#close-game-dialog");
+const keepLauncherMinimized = requireElement<HTMLInputElement>("#keep-launcher-minimized");
+const closeGameError = requireElement<HTMLParagraphElement>("#close-game-error");
+const cancelCloseGame = requireElement<HTMLButtonElement>("#cancel-close-game");
+const confirmCloseGame = requireElement<HTMLButtonElement>("#confirm-close-game");
 const statusLine = requireElement<HTMLParagraphElement>("#install-status");
 const errorMessage = requireElement<HTMLParagraphElement>("#error-message");
 const titlebar = requireElement<HTMLDivElement>(".window-titlebar");
@@ -25,6 +31,7 @@ const minimizeButton = requireElement<HTMLButtonElement>("#minimize-button");
 const maximizeButton = requireElement<HTMLButtonElement>("#maximize-button");
 const closeButton = requireElement<HTMLButtonElement>("#close-button");
 const launcher = requireElement<HTMLDivElement>(".launcher");
+const mainContent = requireElement<HTMLElement>(".main-content");
 const sidebarToggle = requireElement<HTMLButtonElement>("#sidebar-toggle");
 const libraryGame = requireElement<HTMLButtonElement>(".library-game");
 const libraryEmpty = requireElement<HTMLParagraphElement>("#library-empty");
@@ -37,6 +44,7 @@ const SIDEBAR_COLLAPSED_KEY = "northstar.sidebar.collapsed";
 
 let state: LauncherState = "checking";
 let gamePath: string | null = null;
+let closeRequestInProgress = false;
 
 function updateSidebarCollapsed(collapsed: boolean): void {
   launcher.classList.toggle("is-sidebar-collapsed", collapsed);
@@ -82,6 +90,71 @@ function showWindowError(action: string, error: unknown): void {
   errorMessage.textContent = `${action}: ${String(error)}`;
 }
 
+function updateCloseConfirmationLabel(): void {
+  confirmCloseGame.textContent = keepLauncherMinimized.checked
+    ? "Keep launcher minimized"
+    : "Close launcher and game";
+}
+
+function openCloseGameDialog(): void {
+  keepLauncherMinimized.checked = true;
+  closeGameError.hidden = true;
+  closeGameError.textContent = "";
+  updateCloseConfirmationLabel();
+  closeGameDialog.showModal();
+}
+
+void appWindow
+  .onCloseRequested(async (event) => {
+    event.preventDefault();
+    if (closeRequestInProgress || closeGameDialog.open) {
+      return;
+    }
+    closeRequestInProgress = true;
+    try {
+      const running = await invoke<boolean>("get_game_running");
+      if (running) {
+        openCloseGameDialog();
+        return;
+      }
+
+      await appWindow.destroy();
+    } catch (error: unknown) {
+      showWindowError("Could not close the launcher", error);
+    } finally {
+      closeRequestInProgress = false;
+    }
+  })
+  .catch((error: unknown) => showWindowError("Could not track launcher close requests", error));
+
+keepLauncherMinimized.addEventListener("change", updateCloseConfirmationLabel);
+
+cancelCloseGame.addEventListener("click", () => {
+  closeGameDialog.close();
+});
+
+confirmCloseGame.addEventListener("click", async () => {
+  if (keepLauncherMinimized.checked) {
+    closeGameDialog.close();
+    void appWindow.minimize().catch((error: unknown) => {
+      showWindowError("Could not minimize the launcher", error);
+    });
+    return;
+  }
+
+  confirmCloseGame.disabled = true;
+  closeGameError.hidden = true;
+  try {
+    await invoke("close_game");
+    await appWindow.destroy();
+  } catch (error: unknown) {
+    closeGameError.hidden = false;
+    closeGameError.textContent = `Could not close the game: ${String(error)}`;
+  } finally {
+    confirmCloseGame.disabled = false;
+  }
+});
+
 function setState(nextState: LauncherState, detail?: string): void {
   state = nextState;
   updateGameContextMenuState();
@@ -106,6 +179,7 @@ function setState(nextState: LauncherState, detail?: string): void {
   pathButton.disabled = nextState === "checking";
   pathLabel.textContent = nextState === "checking" ? "CHECKING" : "SET GAME PATH";
   playButton.hidden = !hasPath || nextState === "checking";
+  playtimeLabel.hidden = !hasPath || nextState === "checking";
   playButton.disabled = nextState === "launching";
   playButton.textContent = nextState === "running" ? "CLOSE" : nextState === "launching" ? "STARTING" : "PLAY";
 
@@ -169,12 +243,35 @@ async function refresh(): Promise<void> {
     void showGameArt();
     if (gamePath === null) {
       setState("no-path");
+      void refreshPlaytime();
       return;
     }
     const running = await invoke<boolean>("get_game_running");
     setState(running ? "running" : "ready");
+    void refreshPlaytime();
   } catch (error: unknown) {
     setState("error", `Could not check the game path: ${String(error)}`);
+  }
+}
+
+async function refreshPlaytime(): Promise<void> {
+  try {
+    const seconds = await invoke<number>("get_playtime");
+    const totalMinutes = Math.floor(seconds / 60);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+
+    if (hours === 0) {
+      playtimeLabel.textContent = `${minutes} M`;
+      playtimeLabel.title = `You've played ${minutes} ${minutes === 1 ? "Minute" : "Minutes"} in total.`;
+      return;
+    }
+
+    const tenthsOfAnHour = Math.round(totalMinutes / 6) / 10;
+    playtimeLabel.textContent = `${tenthsOfAnHour.toFixed(1)} H`;
+    playtimeLabel.title = `You've played ${hours} ${hours === 1 ? "Hour" : "Hours"} & ${minutes} ${minutes === 1 ? "Minute" : "Minutes"} in total.`;
+  } catch (error: unknown) {
+    showWindowError("Could not load playtime", error);
   }
 }
 
@@ -327,6 +424,7 @@ playButton.addEventListener("click", async () => {
     try {
       await invoke("close_game");
       setState("ready");
+      await refreshPlaytime();
     } catch (error: unknown) {
       setState("error", `Could not close the game: ${String(error)}`);
     }
@@ -337,6 +435,7 @@ playButton.addEventListener("click", async () => {
   try {
     const log = await invoke<string>("play_game");
     setState("running", log);
+    await refreshPlaytime();
   } catch (error: unknown) {
     setState("error", `Could not start the game: ${String(error)}`);
   }
@@ -353,19 +452,33 @@ async function refreshGameProcess(): Promise<void> {
     .then((running) => {
       if (!running) {
         setState("ready");
+        void refreshPlaytime();
       }
     })
-    .catch(() => undefined);
+    .catch((error: unknown) => showWindowError("Could not check the game process", error));
 }
 
 window.setInterval(() => {
   void refreshGameProcess();
 }, 1000);
 
+window.setInterval(() => {
+  if (state === "running") {
+    void refreshPlaytime();
+  }
+}, 60_000);
+
 // The views the top navigation switches between.
 // (Looked up at each call: `setState` may switch views before this part
 // of the script has run.)
 function showView(view: string): void {
+  if (view === "settings") {
+    mainContent.classList.remove("is-settings-closing");
+    mainContent.classList.add("is-settings");
+  } else if (mainContent.classList.contains("is-settings")) {
+    mainContent.classList.remove("is-settings");
+    mainContent.classList.add("is-settings-closing");
+  }
   const navItems = Array.from(document.querySelectorAll<HTMLButtonElement>(".nav-item"));
   const pages = Array.from(document.querySelectorAll<HTMLElement>("[data-page]"));
   for (const item of navItems) {
@@ -382,6 +495,12 @@ function showView(view: string): void {
   }
 }
 
+mainContent.addEventListener("animationend", (event: AnimationEvent) => {
+  if (event.target === mainContent && event.animationName === "settings-wash-out") {
+    mainContent.classList.remove("is-settings-closing");
+  }
+});
+
 for (const item of document.querySelectorAll<HTMLButtonElement>(".nav-item")) {
   item.addEventListener("click", () => showView(item.dataset.view ?? "games"));
 }
@@ -396,6 +515,7 @@ type GameSettings = {
   rayTracing: boolean;
   extraCompute: boolean;
   memorySaver: boolean;
+  upscaler: string;
 };
 
 const settingsForm = requireElement<HTMLFormElement>("#settings-form");
@@ -417,6 +537,7 @@ function fillSettings(settings: GameSettings): void {
   field<HTMLInputElement>("rayTracing").checked = settings.rayTracing;
   field<HTMLInputElement>("extraCompute").checked = settings.extraCompute;
   field<HTMLInputElement>("memorySaver").checked = settings.memorySaver;
+  field<HTMLSelectElement>("upscaler").value = settings.upscaler;
 }
 
 function readSettings(): GameSettings {
@@ -428,6 +549,7 @@ function readSettings(): GameSettings {
     rayTracing: field<HTMLInputElement>("rayTracing").checked,
     extraCompute: field<HTMLInputElement>("extraCompute").checked,
     memorySaver: field<HTMLInputElement>("memorySaver").checked,
+    upscaler: field<HTMLSelectElement>("upscaler").value,
   };
 }
 
@@ -450,6 +572,272 @@ void invoke<GameSettings>("get_settings")
   .catch((error: unknown) => {
     settingsStatus.textContent = `Could not read the settings: ${String(error)}`;
   });
+
+    type ControllerDirection = "up" | "down" | "left" | "right";
+
+    let controllerFocus: HTMLElement | null = null;
+    let previousGamepadButtons: boolean[] = [];
+    let heldGamepadDirection: ControllerDirection | null = null;
+    let nextGamepadRepeatAt = 0;
+
+    function clearControllerFocus(): void {
+      controllerFocus?.classList.remove("controller-focused");
+      controllerFocus = null;
+    }
+
+    function setInputMode(mode: "controller" | "keyboard"): void {
+      document.body.dataset.inputMode = mode;
+    }
+
+    document.addEventListener("pointerdown", () => {
+      clearControllerFocus();
+      setInputMode("keyboard");
+    });
+    document.addEventListener("keydown", () => {
+      clearControllerFocus();
+      setInputMode("keyboard");
+    });
+
+    function setControllerFocus(element: HTMLElement): void {
+      if (controllerFocus !== element) {
+        clearControllerFocus();
+        controllerFocus = element;
+        element.classList.add("controller-focused");
+      }
+      element.focus({ preventScroll: true });
+    }
+
+    function isSettingsVisible(): boolean {
+      return document.querySelector<HTMLElement>('[data-page="settings"]')?.hidden === false;
+    }
+
+    function controllerTargets(): HTMLElement[] {
+      const root: ParentNode = closeGameDialog.open
+        ? closeGameDialog
+        : !gameContextMenu.hidden
+          ? gameContextMenu
+          : document;
+      return Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'button:not(:disabled):not(.nav-item):not(.sidebar-toggle):not(.window-control), input:not(:disabled), select:not(:disabled), [tabindex="0"]',
+        ),
+      ).filter((element) => !element.closest("[hidden]") && element.getClientRects().length > 0);
+    }
+
+    function focusControllerDirection(direction: ControllerDirection): void {
+      if (!closeGameDialog.open && gameContextMenu.hidden && isSettingsVisible()) {
+        const rows = sectionRows();
+        if (direction === "up" || direction === "down") {
+          settingsChosen = (settingsChosen + (direction === "up" ? rows.length - 1 : 1)) % rows.length;
+          renderSettings();
+        } else {
+          const row = rows[settingsChosen];
+          if (row) {
+            stepSetting(row, direction === "left" ? -1 : 1);
+          }
+        }
+        return;
+      }
+
+      const targets = controllerTargets();
+      if (targets.length === 0) {
+        return;
+      }
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (!active || !targets.includes(active)) {
+        const initial = closeGameDialog.open
+          ? keepLauncherMinimized
+          : targets.find((target) => target.classList.contains("is-active")) ?? targets[0];
+        if (initial) {
+          setControllerFocus(initial);
+        }
+        return;
+      }
+
+      const origin = active.getBoundingClientRect();
+      const originX = origin.left + origin.width / 2;
+      const originY = origin.top + origin.height / 2;
+      let closest: HTMLElement | null = null;
+      let closestScore = Number.POSITIVE_INFINITY;
+      for (const target of targets) {
+        if (target === active) {
+          continue;
+        }
+        const rect = target.getBoundingClientRect();
+        const dx = rect.left + rect.width / 2 - originX;
+        const dy = rect.top + rect.height / 2 - originY;
+        const primary = direction === "right" ? dx : direction === "left" ? -dx : direction === "down" ? dy : -dy;
+        const cross = direction === "left" || direction === "right" ? Math.abs(dy) : Math.abs(dx);
+        if (primary <= 0) {
+          continue;
+        }
+        const score = primary + cross * 1.5;
+        if (score < closestScore) {
+          closest = target;
+          closestScore = score;
+        }
+      }
+
+      if (!closest) {
+        closest = targets
+          .filter((target) => target !== active)
+          .sort((first, second) => {
+            const a = first.getBoundingClientRect();
+            const b = second.getBoundingClientRect();
+            const firstPrimary = direction === "right" ? a.left : direction === "left" ? -a.right : direction === "down" ? a.top : -a.bottom;
+            const secondPrimary = direction === "right" ? b.left : direction === "left" ? -b.right : direction === "down" ? b.top : -b.bottom;
+            return firstPrimary - secondPrimary;
+          })[0] ?? null;
+      }
+      if (closest) {
+        setControllerFocus(closest);
+      }
+    }
+
+    function changeControllerPage(direction: -1 | 1): void {
+      if (closeGameDialog.open || !gameContextMenu.hidden) {
+        return;
+      }
+      const navItems = Array.from(document.querySelectorAll<HTMLButtonElement>(".nav-item")).filter((item) => !item.hidden);
+      if (navItems.length === 0) {
+        return;
+      }
+      const currentIndex = navItems.findIndex((item) => item.classList.contains("is-active"));
+      const nextIndex = (currentIndex + direction + navItems.length) % navItems.length;
+      const next = navItems[nextIndex];
+      next?.click();
+      if (next) {
+        setControllerFocus(next);
+      }
+    }
+
+    function changeSettingsSection(direction: -1 | 1): void {
+      if (closeGameDialog.open || !gameContextMenu.hidden || !isSettingsVisible()) {
+        return;
+      }
+      settingsSection = (settingsSection + direction + SETTING_SECTIONS.length) % SETTING_SECTIONS.length;
+      settingsChosen = 0;
+      renderSettings();
+    }
+
+    function activateControllerSelection(): void {
+      if (!closeGameDialog.open && gameContextMenu.hidden && isSettingsVisible()) {
+        const row = sectionRows()[settingsChosen];
+        if (row) {
+          stepSetting(row, 1);
+        }
+        return;
+      }
+      const targets = controllerTargets();
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (active?.classList.contains("nav-item")) {
+        return;
+      }
+      const target = active && targets.includes(active)
+        ? active
+        : targets.find((element) => element.classList.contains("is-active")) ?? targets[0];
+      target?.click();
+    }
+
+    function goBackWithController(): void {
+      if (closeGameDialog.open) {
+        cancelCloseGame.click();
+      } else if (!gameContextMenu.hidden) {
+        closeGameContextMenu();
+      }
+    }
+
+    function openGameContextMenuWithController(): void {
+      if (libraryGame.hidden || closeGameDialog.open || !gameContextMenu.hidden) {
+        return;
+      }
+      const bounds = libraryGame.getBoundingClientRect();
+      libraryGame.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: bounds.left + bounds.width / 2,
+          clientY: bounds.top + bounds.height / 2,
+        }),
+      );
+    }
+
+    function readControllerDirection(gamepad: Gamepad): ControllerDirection | null {
+      if (gamepad.buttons[12]?.pressed) return "up";
+      if (gamepad.buttons[13]?.pressed) return "down";
+      if (gamepad.buttons[14]?.pressed) return "left";
+      if (gamepad.buttons[15]?.pressed) return "right";
+
+      const x = gamepad.axes[0] ?? 0;
+      const y = gamepad.axes[1] ?? 0;
+      if (Math.max(Math.abs(x), Math.abs(y)) < 0.55) {
+        return null;
+      }
+      if (Math.abs(x) > Math.abs(y)) {
+        return x < 0 ? "left" : "right";
+      }
+      return y < 0 ? "up" : "down";
+    }
+
+    function pollGamepad(): void {
+      if (typeof navigator.getGamepads !== "function") {
+        return;
+      }
+      const gamepads = navigator.getGamepads();
+      let gamepad: Gamepad | null = null;
+      for (let index = 0; index < gamepads.length; index += 1) {
+        const candidate = gamepads[index];
+        if (candidate?.connected) {
+          gamepad = candidate;
+          break;
+        }
+      }
+      if (!gamepad) {
+        previousGamepadButtons = [];
+        heldGamepadDirection = null;
+        requestAnimationFrame(pollGamepad);
+        return;
+      }
+
+      const pressedButtons = gamepad.buttons.map((button) => button.pressed);
+      const pressedNow = (index: number): boolean =>
+        pressedButtons[index] === true && previousGamepadButtons[index] !== true;
+      if (document.visibilityState === "visible") {
+        const direction = readControllerDirection(gamepad);
+        const now = performance.now();
+        if (direction) {
+          setInputMode("controller");
+        }
+        if (direction !== heldGamepadDirection) {
+          heldGamepadDirection = direction;
+          nextGamepadRepeatAt = now + 280;
+          if (direction) {
+            focusControllerDirection(direction);
+          }
+        } else if (direction && now >= nextGamepadRepeatAt) {
+          nextGamepadRepeatAt = now + 170;
+          focusControllerDirection(direction);
+        }
+
+        if (pressedButtons.some((pressed, index) => pressed && previousGamepadButtons[index] !== true)) {
+          setInputMode("controller");
+        }
+        if (pressedNow(0)) activateControllerSelection();
+        if (pressedNow(1) || pressedNow(8)) goBackWithController();
+        if (pressedNow(4)) changeControllerPage(-1);
+        if (pressedNow(5)) changeControllerPage(1);
+        if (pressedNow(6)) changeSettingsSection(-1);
+        if (pressedNow(7)) changeSettingsSection(1);
+        if (pressedNow(2)) openGameContextMenuWithController();
+        if (pressedNow(3)) sidebarToggle.click();
+      } else {
+        heldGamepadDirection = null;
+      }
+      previousGamepadButtons = pressedButtons;
+      requestAnimationFrame(pollGamepad);
+    }
+
+    requestAnimationFrame(pollGamepad);
 
 // The settings screen: sections as tabs, each setting a row whose value is
 // changed with its arrows (or the keyboard's), and the chosen one described
@@ -475,6 +863,12 @@ const SETTING_ROWS: SettingRow[] = [
     label: "Output resolution",
     help: "The resolution the game renders for.",
     section: "Display",
+  },
+  {
+    name: "upscaler",
+    label: "Upscaler",
+    help: "AMD FSR 4 in place of the game's own upscaler: renders at a lower resolution and sharpens it up to 4K. Needs an RDNA 4 card and AMD's DLL in %LOCALAPPDATA%\\victory\\fidelityfx. Uses the Series X profile at 4K.",
+    section: "Graphics",
   },
   {
     name: "waterRays",

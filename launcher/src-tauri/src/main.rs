@@ -8,9 +8,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, mpsc};
 
+use discord_rich_presence::{DiscordIpc, DiscordIpcClient, activity};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+const DISCORD_CLIENT_ID: &str = "1576910172306145310";
 
 /// The settings every run is started with (what the project's own runs
 /// use); the player's choices ([`Settings`]) add to them.
@@ -35,6 +38,9 @@ const SETTINGS: &[(&str, &str)] = &[
     ("VICTORY_UPLOAD_AHEAD", "1"),
     ("VICTORY_SIZE_OWN_HANDLE", "1"),
     ("VICTORY_PIPELINE_BOOK", "1"),
+    // Private-memory windows read in place, not copied: 10-12 MB a frame
+    // less to copy (2026-11-30; shadows' known issue unchanged).
+    ("VICTORY_INPLACE", "1"),
 ];
 
 /// The renderer ports, set together.
@@ -64,18 +70,34 @@ struct Settings {
     /// A cap on the copies kept of the game's memory while the PC's memory
     /// runs short (`VICTORY_WINDOW_BUDGET_MB`).
     memory_saver: bool,
+    /// AMD FSR 4 in place of the game's own upscaler: `off`, `quality`,
+    /// `balanced` or `performance` (`VICTORY_FSR_4K`). Needs AMD's
+    /// `amd_fidelityfx_upscaler_dx12.dll` in [`fidelityfx_dir`]; renders
+    /// for 4K on the Series X profile.
+    upscaler: String,
+}
+
+/// Where AMD's upscaler DLL is looked for: `%LOCALAPPDATA%\victory\fidelityfx`.
+fn fidelityfx_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("victory").join("fidelityfx"))
+}
+
+/// The folder holding AMD's upscaler, if it is there.
+fn fidelityfx_ready() -> Option<PathBuf> {
+    fidelityfx_dir().filter(|dir| dir.join("amd_fidelityfx_upscaler_dx12.dll").is_file())
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             console: "series-x".to_string(),
-            output: "2560x1440".to_string(),
+            output: "3840x2160".to_string(),
             ports: true,
             water_rays: true,
             ray_tracing: false,
             extra_compute: false,
             memory_saver: true,
+            upscaler: "off".to_string(),
         }
     }
 }
@@ -90,6 +112,9 @@ impl Settings {
         }
         if !["1920x1080", "2560x1440", "3840x2160"].contains(&self.output.as_str()) {
             self.output = defaults.output;
+        }
+        if !["off", "quality", "balanced", "performance"].contains(&self.upscaler.as_str()) {
+            self.upscaler = defaults.upscaler;
         }
         self
     }
@@ -128,6 +153,136 @@ fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
 /// The game's process while the launcher started one.
 struct Game(Mutex<Option<Child>>);
 
+#[derive(Clone, PartialEq, Eq)]
+enum PresenceActivity {
+    Idle,
+    Playing(String),
+}
+
+enum PresenceUpdate {
+    Activity(PresenceActivity),
+    Shutdown,
+}
+
+struct DiscordPresence(mpsc::Sender<PresenceUpdate>);
+
+impl DiscordPresence {
+    fn start() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let mut client: Option<DiscordIpcClient> = None;
+            let mut current = PresenceActivity::Idle;
+            let mut dirty = true;
+            let mut clear_before_update = false;
+            let mut changed_at = std::time::Instant::now();
+            let mut last_update = std::time::Instant::now();
+            let mut next_retry = std::time::Instant::now();
+            let settle_time = std::time::Duration::from_millis(500);
+
+            loop {
+                match receiver.recv_timeout(std::time::Duration::from_millis(100)) {
+                    Ok(PresenceUpdate::Activity(activity)) => {
+                        if current != activity {
+                            clear_before_update = matches!(&current, PresenceActivity::Playing(_))
+                                && matches!(&activity, PresenceActivity::Idle);
+                            current = activity;
+                            dirty = true;
+                            changed_at = std::time::Instant::now();
+                        }
+                    }
+                    Ok(PresenceUpdate::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        if let Some(mut client) = client {
+                            let _ = client.clear_activity();
+                            let _ = client.close();
+                        }
+                        break;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+
+                if client.is_none() && std::time::Instant::now() >= next_retry {
+                    let mut connecting = DiscordIpcClient::new(DISCORD_CLIENT_ID);
+                    match connecting.connect() {
+                        Ok(()) => client = Some(connecting),
+                        Err(error) => {
+                            eprintln!("Could not connect Discord Rich Presence: {error}");
+                            next_retry =
+                                std::time::Instant::now() + std::time::Duration::from_secs(30);
+                        }
+                    }
+                }
+
+                let state_settled = dirty && changed_at.elapsed() >= settle_time;
+                let refresh_due = !dirty && last_update.elapsed() >= std::time::Duration::from_secs(30);
+                if state_settled || refresh_due {
+                    if let Some(connection) = client.as_mut() {
+                        if clear_before_update
+                            && let Err(error) = connection.clear_activity()
+                        {
+                            eprintln!("Could not clear Discord Rich Presence: {error}");
+                            client = None;
+                            next_retry =
+                                std::time::Instant::now() + std::time::Duration::from_secs(30);
+                            continue;
+                        }
+                        let presence = match &current {
+                            PresenceActivity::Idle => {
+                                activity::Activity::new().details("Browsing the launcher")
+                            }
+                            PresenceActivity::Playing(game) => activity::Activity::new()
+                                .details(format!("Playing {game}"))
+                                .state("In game")
+                                .assets(
+                                    activity::Assets::new()
+                                        .small_image("game_icon_v2")
+                                        .small_text(game),
+                                ),
+                        };
+                        if let Err(error) = connection.set_activity(presence) {
+                            eprintln!("Could not update Discord Rich Presence: {error}");
+                            client = None;
+                            next_retry =
+                                std::time::Instant::now() + std::time::Duration::from_secs(30);
+                        } else {
+                            dirty = false;
+                            clear_before_update = false;
+                            last_update = std::time::Instant::now();
+                        }
+                    }
+                }
+            }
+        });
+        Self(sender)
+    }
+
+    fn update(&self, activity: PresenceActivity) {
+        if let Err(error) = self.0.send(PresenceUpdate::Activity(activity)) {
+            eprintln!("Could not send Discord Rich Presence update: {error}");
+        }
+    }
+
+    fn shutdown(&self) {
+        if let Err(error) = self.0.send(PresenceUpdate::Shutdown) {
+            eprintln!("Could not stop Discord Rich Presence: {error}");
+        }
+    }
+}
+
+/// Total playtime is kept on disk; the active session uses a monotonic clock.
+struct Playtime(Mutex<Option<PlaytimeState>>);
+
+#[derive(Default)]
+struct PlaytimeState {
+    total_seconds: u64,
+    started_at: Option<std::time::Instant>,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct StoredPlaytime {
+    total_seconds: u64,
+}
+
 /// The window shown over the game's own while it starts.
 const SPLASH: &str = "splash";
 /// What Northstar's log says once the title draws its first real scene (the
@@ -153,7 +308,7 @@ fn show_start(app: &AppHandle, log: PathBuf, shown: PathBuf) {
         let _ = old.close();
     }
     let window = WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("splash.html".into()))
-        .title("Northstar Launcher VI")
+        .title("Northstar Launcher")
         .decorations(false)
         // A floating window, 16:9 as the image is, in the middle of the screen.
         .inner_size(960.0, 540.0)
@@ -228,6 +383,62 @@ fn path_file(app: &AppHandle) -> Result<PathBuf, String> {
         .app_config_dir()
         .map_err(|error| format!("Could not find the launcher's settings folder: {error}"))?;
     Ok(dir.join("game-path.txt"))
+}
+
+fn playtime_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(path_file(app)?.with_file_name("playtime.json"))
+}
+
+fn load_playtime(app: &AppHandle) -> Result<PlaytimeState, String> {
+    let file = playtime_file(app)?;
+    let text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(PlaytimeState::default()),
+        Err(error) => return Err(format!("Could not read playtime: {error}")),
+    };
+    let stored = serde_json::from_str::<StoredPlaytime>(&text)
+        .map_err(|error| format!("Could not read playtime: {error}"))?;
+    Ok(PlaytimeState {
+        total_seconds: stored.total_seconds,
+        started_at: None,
+    })
+}
+
+fn save_playtime(app: &AppHandle, total_seconds: u64) -> Result<(), String> {
+    let file = playtime_file(app)?;
+    if let Some(dir) = file.parent() {
+        fs::create_dir_all(dir).map_err(|error| format!("Could not create the launcher's settings folder: {error}"))?;
+    }
+    let text = serde_json::to_string(&StoredPlaytime { total_seconds }).map_err(|error| error.to_string())?;
+    fs::write(file, text).map_err(|error| format!("Could not save playtime: {error}"))
+}
+
+fn loaded_playtime<'a>(app: &AppHandle, state: &'a mut Option<PlaytimeState>) -> Result<&'a mut PlaytimeState, String> {
+    if state.is_none() {
+        *state = Some(load_playtime(app)?);
+    }
+    state.as_mut().ok_or_else(|| "Could not access playtime.".to_string())
+}
+
+fn finish_playtime(app: &AppHandle, playtime: &Playtime) -> Result<(), String> {
+    let mut playtime = playtime.0.lock().map_err(|_| "Could not access playtime.".to_string())?;
+    let state = loaded_playtime(app, &mut playtime)?;
+    let Some(started_at) = state.started_at else {
+        return Ok(());
+    };
+    let total_seconds = state.total_seconds.saturating_add(started_at.elapsed().as_secs());
+    save_playtime(app, total_seconds)?;
+    state.total_seconds = total_seconds;
+    state.started_at = None;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_playtime(app: AppHandle, playtime: State<'_, Playtime>) -> Result<u64, String> {
+    let mut playtime = playtime.0.lock().map_err(|_| "Could not access playtime.".to_string())?;
+    let state = loaded_playtime(&app, &mut playtime)?;
+    let active_seconds = state.started_at.map_or(0, |started_at| started_at.elapsed().as_secs());
+    Ok(state.total_seconds.saturating_add(active_seconds))
 }
 
 /// The chosen path, if one is kept and the file is still there.
@@ -325,6 +536,21 @@ fn display_name(config: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+fn game_title(executable: &Path) -> String {
+    let from_config = executable
+        .parent()
+        .and_then(|folder| fs::read_to_string(folder.join("MicrosoftGame.Config")).ok())
+        .and_then(|config| display_name(&config));
+    from_config
+        .or_else(|| {
+            executable
+                .file_stem()
+                .map(|name| name.to_string_lossy().trim().to_string())
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Game".to_string())
+}
+
 /// Standard base64, with padding.
 fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -365,12 +591,18 @@ fn running(game: &mut Option<Child>) -> bool {
 
 #[tauri::command]
 // (Asynchronous: on Windows a window made from a synchronous command hangs.)
-async fn play_game(app: AppHandle, game: State<'_, Game>) -> Result<String, String> {
+async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Playtime>) -> Result<String, String> {
     let mut game = game.0.lock().map_err(|_| "Could not access the game's state.".to_string())?;
     if running(&mut game) {
         return Err("The game is already running.".to_string());
     }
+    let mut playtime = playtime.0.lock().map_err(|_| "Could not access playtime.".to_string())?;
+    let playtime_state = loaded_playtime(&app, &mut playtime)?;
+    if playtime_state.started_at.is_some() {
+        return Err("The previous play session has not finished.".to_string());
+    }
     let executable = kept_path(&app)?.ok_or_else(|| "Choose the game's executable first.".to_string())?;
+    let title = game_title(&executable);
     let victory = victory()?;
     // Its output goes to a log beside Northstar's own files.
     let logs = app
@@ -384,7 +616,14 @@ async fn play_game(app: AppHandle, game: State<'_, Game>) -> Result<String, Stri
     let log = logs.join(format!("play-{stamp}.log"));
     let output = fs::File::create(&log).map_err(|error| format!("Could not create the log: {error}"))?;
     let errors = output.try_clone().map_err(|error| format!("Could not create the log: {error}"))?;
-    let settings = kept_settings(&app);
+    let mut settings = kept_settings(&app);
+    // FSR: the Series X profile at 4K, with AMD's DLL; without the DLL the
+    // game starts with its own upscaler.
+    let fsr = (settings.upscaler != "off").then(fidelityfx_ready).flatten();
+    if fsr.is_some() {
+        settings.console = "series-x".to_string();
+        settings.output = "3840x2160".to_string();
+    }
     let mut command = Command::new(&victory);
     command
         .arg("run")
@@ -423,6 +662,10 @@ async fn play_game(app: AppHandle, game: State<'_, Game>) -> Result<String, Stri
     if settings.memory_saver {
         command.env("VICTORY_WINDOW_BUDGET_MB", "1536");
     }
+    if let Some(dir) = &fsr {
+        command.env("VICTORY_FSR_4K", &settings.upscaler);
+        command.env("VICTORY_FIDELITYFX_DIR", dir);
+    }
     if let Some(dir) = victory.parent() {
         command.current_dir(dir);
     }
@@ -434,7 +677,11 @@ async fn play_game(app: AppHandle, game: State<'_, Game>) -> Result<String, Stri
     }
     let child = command.spawn().map_err(|error| format!("Could not start Northstar: {error}"))?;
     *game = Some(child);
+    playtime_state.started_at = Some(std::time::Instant::now());
+    drop(playtime);
     drop(game);
+    app.state::<DiscordPresence>()
+        .update(PresenceActivity::Playing(title));
     // The launcher steps aside while the game runs.
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.minimize();
@@ -444,18 +691,29 @@ async fn play_game(app: AppHandle, game: State<'_, Game>) -> Result<String, Stri
 }
 
 #[tauri::command]
-fn get_game_running(game: State<'_, Game>) -> Result<bool, String> {
+fn get_game_running(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Playtime>) -> Result<bool, String> {
     let mut game = game.0.lock().map_err(|_| "Could not access the game's state.".to_string())?;
-    Ok(running(&mut game))
+    let is_running = running(&mut game);
+    drop(game);
+    if !is_running {
+        finish_playtime(&app, &playtime)?;
+        app.state::<DiscordPresence>()
+            .update(PresenceActivity::Idle);
+    }
+    Ok(is_running)
 }
 
 #[tauri::command]
-fn close_game(game: State<'_, Game>) -> Result<(), String> {
+fn close_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Playtime>) -> Result<(), String> {
     let mut game = game.0.lock().map_err(|_| "Could not access the game's state.".to_string())?;
     if let Some(mut child) = game.take() {
         child.kill().map_err(|error| format!("Could not close the game: {error}"))?;
         let _ = child.wait();
     }
+    drop(game);
+    finish_playtime(&app, &playtime)?;
+    app.state::<DiscordPresence>()
+        .update(PresenceActivity::Idle);
     Ok(())
 }
 
@@ -463,6 +721,7 @@ fn close_game(game: State<'_, Game>) -> Result<(), String> {
 /// window with it.
 fn main_closed(window: &tauri::Window, event: &tauri::WindowEvent) {
     if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+        window.app_handle().state::<DiscordPresence>().shutdown();
         if let Some(splash) = window.app_handle().get_webview_window(SPLASH) {
             let _ = splash.close();
         }
@@ -493,8 +752,28 @@ fn open_tavern() -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(error) = window.unminimize() {
+                    eprintln!("Could not restore the existing launcher window: {error}");
+                    return;
+                }
+                if let Err(error) = window.show() {
+                    eprintln!("Could not show the existing launcher window: {error}");
+                    return;
+                }
+                if let Err(error) = window.set_focus() {
+                    eprintln!("Could not focus the existing launcher window: {error}");
+                }
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Game(Mutex::new(None)))
+        .manage(Playtime(Mutex::new(None)))
+        .setup(|app| {
+            app.manage(DiscordPresence::start());
+            Ok(())
+        })
         .on_window_event(main_closed)
         .invoke_handler(tauri::generate_handler![
             get_settings,
@@ -506,6 +785,7 @@ fn main() {
             game_name,
             play_game,
             get_game_running,
+            get_playtime,
             close_game,
             open_game_folder,
             open_tavern
@@ -516,6 +796,11 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn default_output_resolution_is_4k() {
+        assert_eq!(super::Settings::default().output, "3840x2160");
+    }
+
     #[test]
     fn base64_pads_as_the_standard_says() {
         assert_eq!(super::base64(b"Man"), "TWFu");

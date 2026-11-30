@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#090909" />
-    <title>Northstar Launcher VI</title>
+    <title>Northstar Launcher</title>
   </head>
-  <body>
+  <body data-input-mode="keyboard">
     <div class="launcher">
       <aside id="game-sidebar" class="sidebar">
         <div class="brand-mark" aria-label="Northstar">
@@ -21,6 +21,7 @@
               <img id="game-icon-art" alt="" hidden />
             </span>
             <span id="library-game-name" class="library-game-name">Your game</span>
+            <span class="controller-chip library-game-hint" aria-hidden="true">X</span>
           </button>
         </section>
 
@@ -46,6 +47,7 @@
             <path class="chevron-collapse" d="m15 9-3 3 3 3" />
             <path class="chevron-expand" d="m12 9 3 3-3 3" />
           </svg>
+          <span class="controller-chip sidebar-toggle-hint" aria-hidden="true">Y</span>
         </button>
       </aside>
 
@@ -76,9 +78,11 @@
           </div>
           <div class="navigation-row">
             <nav class="top-nav" aria-label="Main navigation">
+              <span class="controller-chip controller-nav-hint" aria-hidden="true">LB</span>
               <button class="nav-item is-active" type="button" data-view="games">Games</button>
               <button class="nav-item" type="button" data-view="mods">Mods</button>
               <button class="nav-item" type="button" data-view="settings">Settings</button>
+              <span class="controller-chip controller-nav-hint" aria-hidden="true">RB</span>
             </nav>
             <div class="profile-avatar" aria-label="Player profile">
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -99,9 +103,12 @@
               <button id="install-button" class="primary-button" type="button" disabled>
                 <span id="install-label">CHECKING</span>
               </button>
-              <button id="play-button" class="play-button" type="button" hidden>
-                PLAY
-              </button>
+              <div class="play-row">
+                <span id="playtime" class="playtime" title="Total playtime" hidden>0 H</span>
+                <button id="play-button" class="play-button" type="button" hidden>
+                  PLAY
+                </button>
+              </div>
               <p id="install-status" class="install-status" aria-live="polite">
                 Checking installation…
               </p>
@@ -128,10 +135,16 @@
               <option value="series-x">Series X</option>
               <option value="series-s">Series S</option>
             </select>
+            <select name="upscaler">
+              <option value="off" selected>Off</option>
+              <option value="quality">FSR 4 Quality</option>
+              <option value="balanced">FSR 4 Balanced</option>
+              <option value="performance">FSR 4 Performance</option>
+            </select>
             <select name="output">
               <option value="1920x1080">1920 × 1080</option>
               <option value="2560x1440">2560 × 1440</option>
-              <option value="3840x2160">3840 × 2160</option>
+              <option value="3840x2160" selected>3840 × 2160</option>
             </select>
             <input type="checkbox" name="ports" />
             <input type="checkbox" name="memorySaver" />
@@ -142,9 +155,11 @@
 
           <div class="settings-screen">
             <nav class="settings-tabs" aria-label="Settings sections">
-              <span class="key-chip" aria-hidden="true">Q</span>
+              <span class="key-chip keyboard-control-hint" aria-hidden="true">Q</span>
+              <span class="controller-chip controller-control-hint" aria-hidden="true">LT</span>
               <div id="settings-tabs" class="settings-tab-row" role="tablist"></div>
-              <span class="key-chip" aria-hidden="true">E</span>
+              <span class="key-chip keyboard-control-hint" aria-hidden="true">E</span>
+              <span class="controller-chip controller-control-hint" aria-hidden="true">RT</span>
             </nav>
 
             <div class="settings-body">
@@ -172,6 +187,21 @@
 
       </main>
     </div>
+    <dialog id="close-game-dialog" class="close-game-dialog" aria-labelledby="close-game-title">
+      <h2 id="close-game-title">Close the launcher?</h2>
+      <p>Closing the launcher will also close the game.</p>
+      <label class="keep-minimized-option">
+        <input id="keep-launcher-minimized" type="checkbox" checked />
+        <span>Keep the launcher minimized</span>
+      </label>
+      <p id="close-game-error" class="close-game-error" role="alert" hidden></p>
+      <div class="close-game-actions">
+        <button id="cancel-close-game" class="close-dialog-button" type="button">Cancel</button>
+        <button id="confirm-close-game" class="close-dialog-button is-primary" type="button">
+          Keep launcher minimized
+        </button>
+      </div>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -10,6 +10,14 @@ Tauri 2 + Vite + TypeScript, in `launcher/`.
   settings page is built from `SETTING_ROWS` (Display, Graphics,
   Performance), keyboard Q/E and arrows.
 - `src/styles.css`: no scroll bars; the settings page's slanted wash.
+- **Upscaler** (Graphics): Off, FSR 4 Quality / Balanced / Performance.
+  Sets `VICTORY_FSR_4K` and `VICTORY_FIDELITYFX_DIR` when AMD's signed
+  `amd_fidelityfx_upscaler_dx12.dll` (FidelityFX SDK v2.4.0,
+  `Kits/FidelityFX/signedbin`, 57.7 MB) is in `%LOCALAPPDATA%\victory\fidelityfx`
+  (never in the repo); forces the Series X profile and 3840x2160 output,
+  which the emulator's FSR profile patches (`apps/victory/src/fsr_4k.rs`,
+  retail build only). Without the DLL the game starts with its own
+  upscaler. Needs an RDNA 4 card.
 - With no game path set: only the SET GAME PATH button; the sidebar says
   there is no game in the library; SETTINGS is hidden.
 - Art: only `northstar-logo.png` and the owner's `background.jpg` are in the

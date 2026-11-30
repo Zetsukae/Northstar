@@ -1,9 +1,13 @@
-# Northstar Launcher VI
+# Northstar Launcher
 
 The desktop launcher for Northstar, by Zetsukae: a Tauri 2 application (TypeScript and
 Vite for the interface in `src`, Rust in `src-tauri`). It keeps the path of the game's
 executable the player chooses, starts Northstar on it with the settings chosen in the
 launcher, and shows a splash while the game loads.
+When Discord is running, Rich Presence shows the game while it is active and an idle
+launcher status otherwise.
+For the game icon badge, upload the icon as the `game_icon_v2` Rich Presence asset in
+the Discord Developer Portal for the launcher application.
 
 The interface is based on a launcher by
 [NoOneCanSeeThruTheM00n](https://github.com/NoOneCanSeeThruTheM00n) (MIT, see `LICENSE`).

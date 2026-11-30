@@ -32,6 +32,14 @@ button {
   font: inherit;
 }
 
+button.controller-focused,
+input.controller-focused,
+select.controller-focused,
+[tabindex="0"].controller-focused {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
 .launcher {
   display: flex;
   width: 100%;
@@ -103,6 +111,15 @@ button {
   outline-offset: 2px;
 }
 
+.library-game-hint {
+  margin-left: auto;
+  pointer-events: none;
+}
+
+body[data-input-mode="controller"] .launcher.is-sidebar-collapsed .library-game-hint {
+  display: none;
+}
+
 .game-context-menu {
   position: fixed;
   z-index: 20;
@@ -158,6 +175,7 @@ button {
 }
 
 .sidebar-toggle {
+  position: relative;
   display: grid;
   width: 28px;
   height: 28px;
@@ -170,6 +188,24 @@ button {
   color: #858585;
   cursor: pointer;
   transition: color 120ms ease, background-color 120ms ease;
+}
+
+.sidebar-toggle-hint {
+  position: absolute;
+  top: auto;
+  right: auto;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  z-index: 1;
+  width: 18px;
+  min-width: 18px;
+  height: 16px;
+  padding: 0;
+  border-width: 1px;
+  border-radius: 5px;
+  font-size: 9px;
+  pointer-events: none;
+  transform: translateX(-50%);
 }
 
 .sidebar-toggle:hover {
@@ -286,6 +322,23 @@ button {
   content: "";
 }
 
+.main-content.is-settings::after,
+.main-content.is-settings-closing::after {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(135deg, rgb(58 30 78 / 88%) 0%, rgb(104 52 112 / 80%) 55%, rgb(150 74 128 / 72%) 100%);
+  content: "";
+}
+
+.main-content.is-settings::after {
+  animation: settings-wash-in 520ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
+}
+
+.main-content.is-settings-closing::after {
+  animation: settings-wash-out 520ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
+}
+
 .topbar {
   display: flex;
   height: 91px;
@@ -368,6 +421,34 @@ button {
   gap: clamp(20px, 3.6vw, 48px);
 }
 
+body[data-input-mode="controller"] .top-nav {
+  gap: clamp(8px, 2vw, 24px);
+}
+
+.controller-chip {
+  display: none;
+  min-width: 28px;
+  height: 20px;
+  place-items: center;
+  padding: 0 5px;
+  border: 2px solid rgb(255 255 255 / 85%);
+  border-radius: 6px;
+  color: #fff;
+  font-family: "Barlow", "Segoe UI", sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  text-shadow: 0 1px 5px #000;
+}
+
+body[data-input-mode="controller"] .controller-chip {
+  display: inline-grid;
+}
+
+body[data-input-mode="controller"] .keyboard-control-hint {
+  display: none;
+}
+
 .nav-item[hidden] {
   display: none;
 }
@@ -404,6 +485,10 @@ button {
 .nav-item:hover,
 .nav-item:focus-visible {
   color: rgb(255 255 255 / 88%);
+}
+
+.nav-item.controller-focused {
+  outline: none;
 }
 
 .nav-item:hover::after,
@@ -549,7 +634,29 @@ button {
   font-size: 18px;
 }
 
+.play-row {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+
+.playtime {
+  grid-column: 1;
+  justify-self: end;
+  min-width: 3em;
+  margin-right: 14px;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: right;
+  text-shadow: 0 1px 5px #000;
+  white-space: nowrap;
+}
+
 .play-button {
+  grid-column: 2;
   justify-content: center;
   padding: 0;
   font-size: 18px;
@@ -567,6 +674,86 @@ button {
 .error-message {
   max-width: 390px;
   color: #ffd0c7;
+}
+
+.close-game-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 24px;
+  border: 1px solid #62506c;
+  border-radius: 6px;
+  background: #17131b;
+  box-shadow: 0 18px 56px rgb(0 0 0 / 65%);
+  color: #fff;
+}
+
+.close-game-dialog::backdrop {
+  background: rgb(0 0 0 / 68%);
+  backdrop-filter: blur(2px);
+}
+
+.close-game-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 21px;
+}
+
+.close-game-dialog > p {
+  margin: 0;
+  color: rgb(255 255 255 / 78%);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.keep-minimized-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.keep-minimized-option input {
+  width: 16px;
+  height: 16px;
+  accent-color: #b580c7;
+}
+
+.close-game-dialog .close-game-error {
+  margin-top: 14px;
+  color: #ffd0c7;
+}
+
+.close-game-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 24px;
+}
+
+.close-dialog-button {
+  min-height: 36px;
+  padding: 0 13px;
+  border: 1px solid #6b5b72;
+  border-radius: 4px;
+  background: #29232e;
+  color: #fff;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.close-dialog-button:hover {
+  background: #3a3040;
+}
+
+.close-dialog-button.is-primary {
+  border-color: #e6d9eb;
+  background: #e6d9eb;
+  color: #201827;
+}
+
+.close-dialog-button.is-primary:hover {
+  background: #fff;
 }
 
 /* No game path yet: only the button that sets it, and its line. */
@@ -702,20 +889,8 @@ button {
    launcher's background. */
 .settings-page {
   position: relative;
-  isolation: isolate;
   place-items: stretch;
   padding: 0;
-}
-
-/* Its purple wash comes in from the left, its right edge slanted, and
-   ends as the whole page. */
-.settings-page::before {
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: linear-gradient(135deg, rgb(58 30 78 / 88%) 0%, rgb(104 52 112 / 80%) 55%, rgb(150 74 128 / 72%) 100%);
-  content: "";
-  animation: settings-wash-in 520ms cubic-bezier(0.25, 0.8, 0.25, 1) both;
 }
 
 @keyframes settings-wash-in {
@@ -725,6 +900,16 @@ button {
 
   to {
     clip-path: polygon(0 0, 160% 0, 100% 100%, 0 100%);
+  }
+}
+
+@keyframes settings-wash-out {
+  from {
+    clip-path: polygon(0 0, 160% 0, 100% 100%, 0 100%);
+  }
+
+  to {
+    clip-path: polygon(0 0, 0 0, -60% 100%, 0 100%);
   }
 }
 
@@ -1016,7 +1201,8 @@ button {
 
 @media (prefers-reduced-motion: reduce) {
   [data-page]:not([hidden]),
-  .settings-page::before,
+  .main-content.is-settings::after,
+  .main-content.is-settings-closing::after,
   .settings-page:not([hidden]) .settings-screen {
     animation-duration: 1ms;
     animation-delay: 0ms;
