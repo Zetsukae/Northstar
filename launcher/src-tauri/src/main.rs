@@ -77,7 +77,7 @@ struct Settings {
     /// frames 10-15% slower, 2026-11-30). Off unless a crash is chased.
     crash_diagnostics: bool,
     /// AMD FSR 4 in place of the game's own upscaler: `off`, `quality`,
-    /// `balanced` or `performance` (`VICTORY_FSR_4K`). Needs AMD's
+    /// `balanced`, `performance` or `ultra-performance` (`VICTORY_FSR_4K`). Needs AMD's
     /// `amd_fidelityfx_upscaler_dx12.dll` in [`fidelityfx_dir`]; renders
     /// for 4K on the Series X profile.
     upscaler: String,
@@ -88,6 +88,9 @@ struct Settings {
     /// Linux: the folder of the Proton Northstar runs through, or empty for
     /// the newest found (Settings > Compatibility).
     proton: String,
+    /// The player asked not to be told again that Northstar is made and
+    /// tested on AMD graphics cards only ([`graphics_card`]).
+    gpu_warning_dismissed: bool,
 }
 
 /// Northstar's own folder: `%LOCALAPPDATA%\victory` on Windows,
@@ -130,6 +133,7 @@ impl Default for Settings {
             upscaler: "off".to_string(),
             frame_generation: false,
             proton: String::new(),
+            gpu_warning_dismissed: false,
         }
     }
 }
@@ -145,7 +149,7 @@ impl Settings {
         if !["1920x1080", "2560x1440", "3840x2160"].contains(&self.output.as_str()) {
             self.output = defaults.output;
         }
-        if !["off", "quality", "balanced", "performance"].contains(&self.upscaler.as_str()) {
+        if !["off", "quality", "balanced", "performance", "ultra-performance"].contains(&self.upscaler.as_str()) {
             self.upscaler = defaults.upscaler;
         }
         if !compat::is_proton(&self.proton) {
@@ -875,6 +879,77 @@ fn open_game_folder(app: AppHandle) -> Result<(), String> {
     open(folder.as_os_str())
 }
 
+/// Where a mod is submitted: the section of the contributing guide.
+const SUBMIT_MOD_URL: &str = "https://github.com/Zetsukae/Northstar-AMD/blob/development/CONTRIBUTING.md#submitting-a-mod";
+
+/// Opens the contributing guide at its mod section (Mods > Submit my mod).
+#[tauri::command]
+fn open_submit_mod() -> Result<(), String> {
+    open(std::ffi::OsStr::new(SUBMIT_MOD_URL))
+}
+
+/// The graphics card the game will run on, for the warning before a launch
+/// on a card that is not AMD's.
+#[derive(serde::Serialize)]
+struct GraphicsCard {
+    name: String,
+    amd: bool,
+}
+
+/// AMD's PCI vendor number.
+const AMD: u32 = 0x1002;
+
+/// The card the game will use: on Windows the first hardware adapter by
+/// the high-performance preference, as Northstar picks its device; on Linux
+/// an AMD card if there is one among the cards the system shows, else the
+/// first. None when nothing could be read: then nothing is shown.
+#[tauri::command]
+fn graphics_card() -> Option<GraphicsCard> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Graphics::Dxgi::{
+            CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+            IDXGIAdapter1, IDXGIFactory6,
+        };
+        // SAFETY: plain adapter queries.
+        unsafe {
+            let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).ok()?;
+            for index in 0.. {
+                let adapter: IDXGIAdapter1 =
+                    factory.EnumAdapterByGpuPreference(index, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE).ok()?;
+                let desc = adapter.GetDesc1().ok()?;
+                if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+                    continue;
+                }
+                let name = String::from_utf16_lossy(&desc.Description);
+                return Some(GraphicsCard { name: name.trim_end_matches('\0').trim().to_string(), amd: desc.VendorId == AMD });
+            }
+            None
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut vendors: Vec<u32> = std::fs::read_dir("/sys/class/drm")
+            .ok()?
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("card") && !entry.file_name().to_string_lossy().contains('-'))
+            .filter_map(|entry| std::fs::read_to_string(entry.path().join("device/vendor")).ok())
+            .filter_map(|text| u32::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok())
+            .collect();
+        vendors.sort_by_key(|&vendor| vendor != AMD);
+        let vendor = *vendors.first()?;
+        const NVIDIA: u32 = 0x10de;
+        const INTEL: u32 = 0x8086;
+        let name = match vendor {
+            AMD => "an AMD graphics card",
+            NVIDIA => "an NVIDIA graphics card",
+            INTEL => "an Intel graphics card",
+            _ => "a graphics card of another maker",
+        };
+        Some(GraphicsCard { name: name.to_string(), amd: vendor == AMD })
+    }
+}
+
 /// Opens the Northstar Tavern invite.
 #[tauri::command]
 fn open_tavern() -> Result<(), String> {
@@ -921,7 +996,9 @@ fn main() {
             get_playtime,
             close_game,
             open_game_folder,
-            open_tavern
+            open_tavern,
+            open_submit_mod,
+            graphics_card
         ])
         .run(tauri::generate_context!())
         .expect("error while running the launcher");

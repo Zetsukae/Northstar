@@ -125,6 +125,9 @@
           <div class="coming-soon">
             <h1>COMING SOON</h1>
             <p>Mods will be managed from here.</p>
+            <button id="submit-mod-button" class="primary-button submit-mod-button" type="button">
+              SUBMIT MY MOD
+            </button>
           </div>
         </section>
 
@@ -140,6 +143,7 @@
               <option value="quality">FSR 4 Quality</option>
               <option value="balanced">FSR 4 Balanced</option>
               <option value="performance">FSR 4 Performance</option>
+              <option value="ultra-performance">FSR 4 Ultra Performance</option>
             </select>
             <select name="output">
               <option value="1920x1080">1920 × 1080</option>
@@ -153,6 +157,8 @@
             <input type="checkbox" name="waterRays" />
             <input type="checkbox" name="rayTracing" />
             <input type="checkbox" name="extraCompute" />
+            <!-- Set by the graphics card warning's "Don't show this again". -->
+            <input type="checkbox" name="gpuWarningDismissed" />
             <!-- Linux only: filled with the Protons found on the PC. -->
             <select name="proton"></select>
           </form>
@@ -204,6 +210,22 @@
         <button id="confirm-close-game" class="close-dialog-button is-primary" type="button">
           Keep launcher minimized
         </button>
+      </div>
+    </dialog>
+    <dialog id="gpu-warning-dialog" class="close-game-dialog" aria-labelledby="gpu-warning-title">
+      <h2 id="gpu-warning-title">Made for AMD graphics cards</h2>
+      <p>
+        Northstar is optimized for AMD Radeon graphics cards and only tested on them.
+        This PC runs the game on <strong id="gpu-warning-card">another card</strong>:
+        the game may not start, may look wrong, or may run slowly.
+      </p>
+      <label class="keep-minimized-option">
+        <input id="gpu-warning-never" type="checkbox" />
+        <span>Don't show this again</span>
+      </label>
+      <div class="close-game-actions">
+        <button id="gpu-warning-cancel" class="close-dialog-button" type="button">Cancel</button>
+        <button id="gpu-warning-continue" class="close-dialog-button is-primary" type="button">Launch anyway</button>
       </div>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

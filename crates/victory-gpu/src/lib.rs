@@ -94,6 +94,8 @@ mod memory;
 #[cfg(windows)]
 mod shadow;
 #[cfg(windows)]
+mod backreads;
+#[cfg(windows)]
 mod tiles;
 pub mod signature;
 mod switch;

@@ -85,6 +85,30 @@ These are not negotiable; a pull request that breaks them cannot be merged.
   measurement found.
 - `docs/architecture.md` is the long form of how the pieces fit.
 
+## Submitting a mod
+
+Mods live on their own branch, [`mods`](https://github.com/Zetsukae/Northstar-AMD/tree/mods),
+which holds nothing else. The launcher's **Mods** page will list and
+install what that branch's `index.json` lists; until it does, mods are
+collected there so that they are ready for it.
+
+To submit one, open a pull request against the **`mods`** branch (not
+`development`), with your mod in a folder of its own. The branch's
+[README](https://github.com/Zetsukae/Northstar-AMD/blob/mods/README.md)
+says how a mod's folder is laid out (`mod.json`, `README.md`, `LICENSE`,
+`files/`), and `python tools/check.py` there checks it, as CI does on every
+pull request. Every mod is reviewed before it is merged.
+
+What a mod must not hold, as everything in this repository (see the
+rules above):
+
+- files of the game, extracted, modified or converted, or of any other
+  copyrighted work that is not yours, or anything taken from the
+  console's system software. A mod that needs the game's files must make
+  them on the player's PC from their own copy, and ship only its own work;
+- programs, DLLs, scripts that run on their own, or archives;
+- files over 25 MB, or more than 100 MB in all.
+
 ## Reporting a problem instead
 
 Open an issue with: what you saw, what you expected, your GPU and driver,

@@ -2309,6 +2309,12 @@ fn under_wide() -> bool {
 /// shortcut: a piece with very many runs has them joined over small gaps,
 /// where the old race is left.
 fn put_changed(at: usize, title: &[u8], merged: &[u8]) -> usize {
+    let put = put_changed_here(at, title, merged);
+    crate::backreads::wrote(at, merged.len(), merged.len() as u64);
+    put
+}
+
+fn put_changed_here(at: usize, title: &[u8], merged: &[u8]) -> usize {
     crate::watch::landing(at, title.len());
     if !exact_back() {
         crate::host::write_mapped(at as *mut u8, merged.as_ptr(), merged.len());
@@ -2950,6 +2956,21 @@ pub(crate) fn window_use() -> [u64; 8] {
     out
 }
 
+/// Diagnostics: `VICTORY_COPY_WHOLE=1` copies every page of every range a
+/// refresh asks for, whatever the write watch and the guards say (slow, and
+/// exact for what is refreshed): whether a glitch comes from copies that
+/// missed a write of the title's (proposal #14's memory question).
+fn copy_whole() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("VICTORY_COPY_WHOLE").is_some_and(|v| v == "1");
+        if on {
+            tracing::warn!("every refreshed range is copied whole (VICTORY_COPY_WHOLE=1): slow, for tests only");
+        }
+        on
+    })
+}
+
 /// Optional byte cap for loose title-window copies, in MiB. Unset or `0`
 /// keeps today's sweep. A positive value caps the copies only in the Watch
 /// and High RAM bands; Calm is unchanged.
@@ -3191,6 +3212,9 @@ impl Shadow {
     }
 
     fn new(buffer: ID3D12Resource, data: *mut u8, gpu: u64, start: u64, len: u64) -> Shadow {
+        // The rewrite's pool (`VICTORY_POOL_HEAP=2`): the card reads this
+        // memory, so the pool sections behind it are opened.
+        crate::inplace::pool_touch(start, len);
         let pages = (start + len).div_ceil(PAGE as u64) - start / PAGE as u64;
         LIVE[0].fetch_add(1, Ordering::Relaxed);
         LIVE[1].fetch_add(len, Ordering::Relaxed);
@@ -4124,6 +4148,7 @@ impl Shadow {
     }
 
     /// Copies the pages of `[from, to)` written after their last copy
+    /// (with [`copy_whole`], every page of it)
     /// (`written`: last writes by page, in page order; `now`: this
     /// asking), whole pages within the buffer.
     fn copy_stale(&self, from: usize, to: usize, now: u64, written: &[(usize, u64)]) -> usize {
@@ -4136,6 +4161,7 @@ impl Shadow {
         // copies, every frame. A range that was taken whole, and not written
         // since, is as it was.
         let ranged = if crate::watch::light() { self.ranged(from, to) } else { 0 };
+        let whole = copy_whole();
         let (mut runs, mut run) = (Vec::new(), None::<(usize, bool)>);
         // Pages taken before and written since: in the order of their runs.
         let mut again_at: Vec<(usize, u64)> = Vec::new();
@@ -4150,7 +4176,7 @@ impl Shadow {
             };
             let at = &mut copied[page - base];
             let taken = (*at).max(ranged);
-            if taken == 0 || write > taken {
+            if whole || taken == 0 || write > taken {
                 // A page only partly in the range is copied in part: it
                 // stays stale for the rest.
                 let (start, end) = (self.start as usize, (self.start + self.len) as usize);

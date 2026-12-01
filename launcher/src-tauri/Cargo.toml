@@ -16,3 +16,7 @@ tauri-plugin-single-instance = "2"
 discord-rich-presence = "1.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+# The graphics card the game will run on (`graphics_card`).
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi"] }

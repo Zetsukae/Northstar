@@ -24,6 +24,12 @@ const keepLauncherMinimized = requireElement<HTMLInputElement>("#keep-launcher-m
 const closeGameError = requireElement<HTMLParagraphElement>("#close-game-error");
 const cancelCloseGame = requireElement<HTMLButtonElement>("#cancel-close-game");
 const confirmCloseGame = requireElement<HTMLButtonElement>("#confirm-close-game");
+const gpuWarningDialog = requireElement<HTMLDialogElement>("#gpu-warning-dialog");
+const gpuWarningCard = requireElement<HTMLElement>("#gpu-warning-card");
+const gpuWarningNever = requireElement<HTMLInputElement>("#gpu-warning-never");
+const gpuWarningCancel = requireElement<HTMLButtonElement>("#gpu-warning-cancel");
+const gpuWarningContinue = requireElement<HTMLButtonElement>("#gpu-warning-continue");
+const submitModButton = requireElement<HTMLButtonElement>("#submit-mod-button");
 const statusLine = requireElement<HTMLParagraphElement>("#install-status");
 const errorMessage = requireElement<HTMLParagraphElement>("#error-message");
 const titlebar = requireElement<HTMLDivElement>(".window-titlebar");
@@ -430,6 +436,10 @@ playButton.addEventListener("click", async () => {
     return;
   }
 
+  if (!(await gpuWarningPassed())) {
+    return;
+  }
+
   setState("launching");
   try {
     const log = await invoke<string>("play_game");
@@ -441,6 +451,53 @@ playButton.addEventListener("click", async () => {
 });
 
 void refresh();
+
+// The card the game will run on, as the launcher reads it.
+type GraphicsCard = { name: string; amd: boolean };
+
+// Before a launch on a card that is not AMD's: Northstar is made and
+// tested on AMD cards only. True when the game may start (an AMD card, a
+// card that could not be read, the warning turned off, or "Launch anyway").
+async function gpuWarningPassed(): Promise<boolean> {
+  if (field<HTMLInputElement>("gpuWarningDismissed").checked) {
+    return true;
+  }
+  const card = await invoke<GraphicsCard | null>("graphics_card").catch(() => null);
+  if (!card || card.amd) {
+    return true;
+  }
+  gpuWarningCard.textContent = card.name;
+  gpuWarningNever.checked = false;
+  gpuWarningDialog.showModal();
+  const launch = await new Promise<boolean>((resolve) => {
+    const done = (answer: boolean) => {
+      gpuWarningContinue.removeEventListener("click", onContinue);
+      gpuWarningCancel.removeEventListener("click", onCancel);
+      gpuWarningDialog.removeEventListener("cancel", onCancel);
+      gpuWarningDialog.close();
+      resolve(answer);
+    };
+    const onContinue = () => done(true);
+    const onCancel = (event: Event) => {
+      event.preventDefault();
+      done(false);
+    };
+    gpuWarningContinue.addEventListener("click", onContinue);
+    gpuWarningCancel.addEventListener("click", onCancel);
+    gpuWarningDialog.addEventListener("cancel", onCancel);
+  });
+  if (launch && gpuWarningNever.checked) {
+    field<HTMLInputElement>("gpuWarningDismissed").checked = true;
+    await invoke("set_settings", { settings: readSettings() }).catch((error: unknown) =>
+      showWindowError("Could not save the settings", error),
+    );
+  }
+  return launch;
+}
+
+submitModButton.addEventListener("click", () => {
+  void invoke("open_submit_mod").catch((error: unknown) => showWindowError("Could not open the mod guide", error));
+});
 
 // The game may end on its own: the button follows.
 async function refreshGameProcess(): Promise<void> {
@@ -518,6 +575,7 @@ type GameSettings = {
   upscaler: string;
   frameGeneration: boolean;
   proton: string;
+  gpuWarningDismissed: boolean;
 };
 
 // Linux: the Protons found on the PC, one of which runs Northstar.
@@ -547,6 +605,7 @@ function fillSettings(settings: GameSettings): void {
   field<HTMLSelectElement>("upscaler").value = settings.upscaler;
   field<HTMLInputElement>("frameGeneration").checked = settings.frameGeneration;
   field<HTMLSelectElement>("proton").value = settings.proton;
+  field<HTMLInputElement>("gpuWarningDismissed").checked = settings.gpuWarningDismissed;
 }
 
 function readSettings(): GameSettings {
@@ -562,6 +621,7 @@ function readSettings(): GameSettings {
     upscaler: field<HTMLSelectElement>("upscaler").value,
     frameGeneration: field<HTMLInputElement>("frameGeneration").checked,
     proton: field<HTMLSelectElement>("proton").value,
+    gpuWarningDismissed: field<HTMLInputElement>("gpuWarningDismissed").checked,
   };
 }
 
@@ -644,16 +704,20 @@ void Promise.all([invoke<Compatibility>("get_compatibility"), invoke<GameSetting
       element.focus({ preventScroll: true });
     }
 
+    // The dialog on screen, if one is.
+    function openDialog(): HTMLDialogElement | null {
+      return closeGameDialog.open ? closeGameDialog : gpuWarningDialog.open ? gpuWarningDialog : null;
+    }
+
     function isSettingsVisible(): boolean {
       return document.querySelector<HTMLElement>('[data-page="settings"]')?.hidden === false;
     }
 
     function controllerTargets(): HTMLElement[] {
-      const root: ParentNode = closeGameDialog.open
-        ? closeGameDialog
-        : !gameContextMenu.hidden
+      const root: ParentNode = openDialog()
+        ?? (!gameContextMenu.hidden
           ? gameContextMenu
-          : document;
+          : document);
       return Array.from(
         root.querySelectorAll<HTMLElement>(
           'button:not(:disabled):not(.nav-item):not(.sidebar-toggle):not(.window-control), input:not(:disabled), select:not(:disabled), [tabindex="0"]',
@@ -662,7 +726,7 @@ void Promise.all([invoke<Compatibility>("get_compatibility"), invoke<GameSetting
     }
 
     function focusControllerDirection(direction: ControllerDirection): void {
-      if (!closeGameDialog.open && gameContextMenu.hidden && isSettingsVisible()) {
+      if (!openDialog() && gameContextMenu.hidden && isSettingsVisible()) {
         const rows = sectionRows();
         if (direction === "up" || direction === "down") {
           settingsChosen = (settingsChosen + (direction === "up" ? rows.length - 1 : 1)) % rows.length;
@@ -684,7 +748,9 @@ void Promise.all([invoke<Compatibility>("get_compatibility"), invoke<GameSetting
       if (!active || !targets.includes(active)) {
         const initial = closeGameDialog.open
           ? keepLauncherMinimized
-          : targets.find((target) => target.classList.contains("is-active")) ?? targets[0];
+          : gpuWarningDialog.open
+            ? gpuWarningContinue
+            : targets.find((target) => target.classList.contains("is-active")) ?? targets[0];
         if (initial) {
           setControllerFocus(initial);
         }
@@ -732,7 +798,7 @@ void Promise.all([invoke<Compatibility>("get_compatibility"), invoke<GameSetting
     }
 
     function changeControllerPage(direction: -1 | 1): void {
-      if (closeGameDialog.open || !gameContextMenu.hidden) {
+      if (openDialog() || !gameContextMenu.hidden) {
         return;
       }
       const navItems = Array.from(document.querySelectorAll<HTMLButtonElement>(".nav-item")).filter((item) => !item.hidden);
@@ -749,7 +815,7 @@ void Promise.all([invoke<Compatibility>("get_compatibility"), invoke<GameSetting
     }
 
     function changeSettingsSection(direction: -1 | 1): void {
-      if (closeGameDialog.open || !gameContextMenu.hidden || !isSettingsVisible()) {
+      if (openDialog() || !gameContextMenu.hidden || !isSettingsVisible()) {
         return;
       }
       settingsSection = (settingsSection + direction + SETTING_SECTIONS.length) % SETTING_SECTIONS.length;
@@ -758,7 +824,7 @@ void Promise.all([invoke<Compatibility>("get_compatibility"), invoke<GameSetting
     }
 
     function activateControllerSelection(): void {
-      if (!closeGameDialog.open && gameContextMenu.hidden && isSettingsVisible()) {
+      if (!openDialog() && gameContextMenu.hidden && isSettingsVisible()) {
         const row = sectionRows()[settingsChosen];
         if (row) {
           stepSetting(row, 1);
@@ -777,7 +843,9 @@ void Promise.all([invoke<Compatibility>("get_compatibility"), invoke<GameSetting
     }
 
     function goBackWithController(): void {
-      if (closeGameDialog.open) {
+      if (gpuWarningDialog.open) {
+        gpuWarningCancel.click();
+      } else if (closeGameDialog.open) {
         cancelCloseGame.click();
       } else if (!gameContextMenu.hidden) {
         closeGameContextMenu();
@@ -785,7 +853,7 @@ void Promise.all([invoke<Compatibility>("get_compatibility"), invoke<GameSetting
     }
 
     function openGameContextMenuWithController(): void {
-      if (libraryGame.hidden || closeGameDialog.open || !gameContextMenu.hidden) {
+      if (libraryGame.hidden || openDialog() || !gameContextMenu.hidden) {
         return;
       }
       const bounds = libraryGame.getBoundingClientRect();
@@ -904,7 +972,7 @@ const SETTING_ROWS: SettingRow[] = [
   {
     name: "upscaler",
     label: "Upscaler",
-    help: "AMD FSR 4 in place of the game's own upscaler: renders at a lower resolution and sharpens it up to 4K. Needs an RDNA 4 card and AMD's DLL in %LOCALAPPDATA%\\victory\\fidelityfx. Uses the Series X profile at 4K.",
+    help: "AMD FSR 4 in place of the game's own upscaler: renders at a lower resolution and sharpens it up to 4K (Quality 1440p, Balanced 1270p, Performance 1080p, Ultra Performance 720p: the fastest, and the softest picture). Needs an RDNA 4 card and AMD's DLL in %LOCALAPPDATA%\\victory\\fidelityfx. Uses the Series X profile at 4K.",
     section: "Graphics",
   },
   {

@@ -11,6 +11,7 @@ the *why* here, not a copy of the code.
 - [[GPU heap and textures]]: descriptor heaps, host slots, the texture pass
 - [[Shader translation]]: console GFX10 code to DXIL, and its diagnostics
 - [[Launcher]]: the Tauri launcher
+- [[Rewrite]]: the plan to replace how the title's GPU memory reaches the card (issue #14)
 - [[In-game overlay]]: F1 / F2 / F9
 - [[Debug switches]]: the `VICTORY_*` switches used in investigations
 - [[Working rules]]: what may and may not go in the repository

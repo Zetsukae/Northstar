@@ -742,6 +742,9 @@ pub enum Root {
         srv: bool,
         data: Vec<u32>,
     },
+    /// A root UAV (or with `uav` false, a root SRV) at a GPU address of a
+    /// buffer the test made itself ([`Host::dispatch`] only).
+    Address { uav: bool, va: u64 },
 }
 
 /// Bindings for [`Host::draw`]: root arguments and the heap contents.
@@ -979,7 +982,7 @@ impl Host {
                         at.ptr += (index * size) as u64;
                         list.SetGraphicsRootDescriptorTable(*param, at);
                     }
-                    Root::View { .. } => return Err("root views in a draw".into()),
+                    Root::View { .. } | Root::Address { .. } => return Err("root views in a draw".into()),
                 }
             }
             list.OMSetRenderTargets(1, Some(&rtv), false, None);
@@ -1126,6 +1129,9 @@ pub enum View<'a> {
     Cbv(&'a [u32]),
     /// A buffer SRV over these dwords.
     Buffer { data: &'a [u32], stride: Stride },
+    /// A raw buffer UAV over the first `dwords` of a buffer the test made
+    /// itself (not read back).
+    External(&'a ID3D12Resource, u32),
 }
 
 /// How [`View::Buffer`] is viewed.
@@ -1455,6 +1461,20 @@ impl Host {
                         )?;
                         uavs.push((t, Some((w, h, 1)), 1, rb));
                     }
+                    View::External(resource, dwords) => {
+                        let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+                            Format: DXGI_FORMAT_R32_TYPELESS,
+                            ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+                            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                                Buffer: D3D12_BUFFER_UAV {
+                                    NumElements: dwords,
+                                    Flags: D3D12_BUFFER_UAV_FLAG_RAW,
+                                    ..Default::default()
+                                },
+                            },
+                        };
+                        dev.CreateUnorderedAccessView(resource, None, Some(&desc), at);
+                    }
                     View::Cbv(data) => {
                         let b = upload(data)?;
                         dev.CreateConstantBufferView(
@@ -1546,6 +1566,13 @@ impl Host {
                             list.SetComputeRootConstantBufferView(*param, va);
                         }
                         keep.push(b);
+                    }
+                    Root::Address { uav, va } => {
+                        if *uav {
+                            list.SetComputeRootUnorderedAccessView(*param, *va);
+                        } else {
+                            list.SetComputeRootShaderResourceView(*param, *va);
+                        }
                     }
                 }
             }

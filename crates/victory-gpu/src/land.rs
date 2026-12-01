@@ -69,6 +69,16 @@ pub(crate) fn skip_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_LAND_SKIP").is_some_and(|v| v == "1"))
 }
 
+/// `VICTORY_LAND_DROP=1` (a measurement, wrong on purpose): what the card
+/// wrote to copies in its memory is taken into what the CPU's side holds
+/// but never put into title memory. The bound of what landing on demand
+/// could save (`notes/Debug switches.md`); the title loses what it would
+/// have read of it (~0.4% of the bytes, `VICTORY_BACK_READS`).
+fn drop_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_LAND_DROP").is_some_and(|v| v == "1"))
+}
+
 /// Since the last frame-rate line; microseconds first.
 pub(crate) mod stat {
     /// Which pieces to fetch; their list recorded and sent.
@@ -583,6 +593,13 @@ unsafe fn piece_at(
     let Some(end) = parts.last().map(|p| p.1) else {
         return 0;
     };
+    if drop_on() {
+        for_pages(title, parts, |from, n| {
+            // SAFETY: the caller's: both ours from 0 to the last part's end.
+            unsafe { std::ptr::copy_nonoverlapping(now.add(from), held.add(from), n) };
+        });
+        return 0;
+    }
     // From here until the piece is put the runtime changes no mapping: our
     // view's address stays where the title sees `title`. Not waited for: if
     // a change is under way, what the record of the views says now does
@@ -644,6 +661,9 @@ unsafe fn piece_at(
             done.dwords = put;
             // (What was new to the first try was new.)
             done.new = done.new.max(1);
+        }
+        if done.dwords > 0 {
+            crate::backreads::wrote(title + from, n, done.dwords * 4);
         }
         blocks += done.new;
         dwords += done.dwords;
