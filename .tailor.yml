@@ -13,12 +13,12 @@ social:
     stats: false
     star_history:
       enabled: true
-      min_stars: 25
-      min_days: 30
+      min_stars: 0
+      min_days: 0
     sponsors: "false"
     demo: false
     contributors: true
-    footer: false
+    footer: true
   live:
     branch: social-assets
     schedule: "0 4 * * *"

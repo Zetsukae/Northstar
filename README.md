@@ -223,3 +223,7 @@ kept on the `social-assets` branch.
 
 GPL-3.0-or-later, as VIctory. See [LICENSE](LICENSE); the one file that is not
 covered is named in [docs/asset-policy.md](docs/asset-policy.md).
+
+<!-- tailor:social-footer:start -->
+<p align="center"><a href="https://tailor.wimpys.world"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Zetsukae/Northstar-AMD/social-assets/footer-dark.svg"><img src="https://raw.githubusercontent.com/Zetsukae/Northstar-AMD/social-assets/footer-light.svg" alt="Fitted by Tailor"></picture></a></p>
+<!-- tailor:social-footer:end -->
