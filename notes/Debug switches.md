@@ -247,3 +247,7 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   37.5 ms a frame (frames per 5 s 110-124 -> 134-140), copying back
   19.4 -> 13.6 ms, preparing 33.8 -> 25.4 ms, the card's memory the same.
   Now the default for budgets between 12 and 20 GiB.
+- `VICTORY_COPY_WHOLE=1` (diagnostics, `shadow.rs`): every refreshed range
+  copied whole, whatever the write watch says. With
+  `VICTORY_LIGHT_REFRESH=0`: ~1 fps (7 GB copied a frame), for short
+  checks only. See [[Rewrite]].

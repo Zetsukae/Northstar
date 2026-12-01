@@ -1,0 +1,95 @@
+# Rewrite: one copy of the title's GPU memory (started 2026-12-01)
+
+Issue #14 proposes rewriting the compatibility layer. The owner decided to
+start (2026-12-01). This note is the plan; it changes as the spikes answer.
+
+## What stays
+
+- `victory-loader`, `victory-pe`: the title's code runs natively. Not the
+  problem.
+- `victory-formats`: BCPack, detiling, texture layouts. Kept.
+- `victory-shader`: the translator to DXIL. Kept, and extended (below).
+- `victory-hle` modules other than memory and graphics. Kept.
+- The launcher. Kept: it starts whichever layer is built.
+
+What is replaced, beside the current code and behind a switch until it is
+better: how the title's GPU memory reaches the card (`victory-gpu`'s
+`shadow.rs`, `watch.rs`, `land.rs`, the window copies, the guards, the
+copy-back), and in time the parts of `victory-gpu` built around them.
+
+## The memory model, and why the issue's first idea cannot be it
+
+The title maps its GPU memory itself: 64 KiB physical pages placed at
+virtual addresses it chooses (135,840 mappings in a run, all but 6 a
+single page; ~2.5 GB of the GPU data copied today lies in them). A buffer
+the card reads must be contiguous for the card, and the pages behind a
+contiguous title range are scattered. So "the card's memory, mapped for
+the CPU" (Resizable BAR heaps, whose CPU address the driver picks) cannot
+be the title's memory, and tile mappings into an opened heap remove the
+device (`inplace.rs`). That is why today's layer copies.
+
+The model that can work:
+
+1. **The page pool is one committed section, opened as one heap.**
+   `xmem` makes the pool with `SEC_RESERVE` today (`SEC_COMMIT` under Wine,
+   so the title runs on a committed pool). `OpenExistingHeapFromFileMapping`
+   takes a `SEC_COMMIT` section as a heap, without locking anything, and the
+   title's views of it can come and go. One buffer over the whole heap
+   gives the card every page at its offset in the section.
+2. **Shaders translate addresses through a page table.** A buffer the
+   title gives by address (descriptor base + offset) is read at
+   `pool[table[address >> 16] + (address & 0xffff)]`. The table (title
+   page -> section page) is kept by `xmem` as the title maps pages; the
+   card reads it as a buffer. The translator emits this for buffer loads
+   and stores (and global/flat accesses). The title's writes then land
+   where the card reads, with nothing to copy and nothing to miss, and the
+   card's writes land in the title's memory: no copy-back.
+3. **What fixed-function hardware reads is gathered on the card.** Index
+   buffers, root constant buffers and indirect arguments need contiguous
+   addresses: a compute gather through the page table into scratch, on the
+   card, right before the draw (GPU to GPU, not the CPU's memcpy).
+4. **Textures stay host copies** (tiled layouts, formats): they change
+   rarely, and their upload path exists. Render targets stay host
+   resources.
+
+Costs to measure before going on (the spikes):
+
+- **Commit charge:** the pool committed whole (6.2 GB) at once. On the
+  owner's PC 7.6 GB was left to commit at that moment in an earlier run.
+- **Bandwidth:** the card reads the pool from the PC's memory over the bus
+  (measured: 52 GB/s against 332 for its own; a dependent load 0.75 us
+  against 0.23). What the card reads often may need a copy in its own
+  memory after all: a cache, not the truth.
+- **Shader cost:** a table lookup per buffer access.
+
+## Milestones
+
+- **M0, spikes (each a test of our own, no game data):**
+  1. A `SEC_COMMIT` section opened as a heap, one buffer over it, views of
+     its pages mapped at scattered addresses, the CPU writing through the
+     views and a compute shader reading the same bytes through a page table
+     (on the software adapter and the owner's card).
+  2. The translator's buffer loads and stores through a page table, checked
+     against the direct path on synthetic programs.
+  3. A gather of scattered pages into a contiguous buffer for an index
+     buffer and indirect arguments.
+  4. Commit charge and bandwidth of the pool, measured on the owner's PC.
+- **M1:** the title runs with the pool as a heap (`VICTORY_POOL_HEAP=1`),
+  the old layer still doing the work: proves the commit charge in play.
+- **M2:** the terrain's cull (the Black sand case) reads through the page
+  table: Black sand gone or not decides the approach.
+- **M3:** all buffer reads and writes through the table; the copies,
+  guards and copy-back off. Menus, then the world.
+- **M4:** performance on a par with today; then the old paths go.
+
+## Log
+
+- **2026-12-01** Plan written. Test before the decision: copying every
+  refreshed range whole (`VICTORY_COPY_WHOLE=1`, with
+  `VICTORY_LIGHT_REFRESH=0`) ran at ~1 fps (7 GB copied a frame), too slow
+  to reach the beach: it did not answer whether Black sand is a missed
+  write. `VICTORY_REFRESH_CHECK=1` (a sampled check, normal speed) still
+  can.
+
+Related: [[Black sand]], [[Distant trees and shadows]], [[Water scramble]],
+[[GPU heap and textures]], [[Debug switches]].
