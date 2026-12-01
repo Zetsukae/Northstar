@@ -1920,4 +1920,181 @@ pub(crate) mod tests {
             }
         }
     }
+
+    /// Rewrite, M0 spike 4 (`notes/Rewrite.md`): the two costs of the pool.
+    /// 1. Committing it whole: a pagefile-backed `SEC_COMMIT` section of the
+    ///    title's 6.1 GiB, the system's commit before and after, the
+    ///    process's working set (nothing is touched), and opening it as one
+    ///    heap with one buffer over all of it.
+    /// 2. What the card reads: a compute pass reading 256 MiB once from the
+    ///    pool heap (the PC's memory, over the bus) and once from a buffer
+    ///    of its own memory, the best of five each.
+    /// On the default adapter (the card). Run by name with --ignored
+    /// --nocapture, with no game running (it commits 6.1 GiB for a moment).
+    #[test]
+    #[ignore = "a measurement: run it by name with --ignored --nocapture, no game running"]
+    fn the_whole_pool_committed_and_read_by_the_card() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+        use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
+        let commit = || {
+            let mut p = PERFORMANCE_INFORMATION { cb: size_of::<PERFORMANCE_INFORMATION>() as u32, ..Default::default() };
+            // SAFETY: a sized structure.
+            unsafe { K32GetPerformanceInfo(&mut p, p.cb) };
+            let mb = |pages: usize| (pages * p.PageSize) as u64 >> 20;
+            (mb(p.CommitTotal), mb(p.CommitLimit), mb(p.PhysicalAvailable))
+        };
+        // SAFETY (the whole test): a device, a section and buffers of its own.
+        unsafe {
+            let mut d: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut d).expect("no D3D12 device");
+            let device = d.unwrap();
+            // 1. The title's pool, committed whole.
+            const POOL: u64 = 6_250 << 20; // 6.1 GiB
+            let (before, limit, free) = commit();
+            let ws_before = working_set_mb();
+            let started = std::time::Instant::now();
+            let invalid = windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+            let section = mem::CreateFileMappingW(invalid, std::ptr::null(), mem::PAGE_READWRITE | mem::SEC_COMMIT, (POOL >> 32) as u32, POOL as u32, std::ptr::null());
+            let made_ms = started.elapsed().as_secs_f64() * 1000.0;
+            if section.is_null() {
+                panic!(
+                    "a committed section of {} MB was refused ({}); commit {before} of {limit} MB, {free} MB of RAM free",
+                    POOL >> 20,
+                    std::io::Error::last_os_error()
+                );
+            }
+            let (after, _, free_after) = commit();
+            let ws_after = working_set_mb();
+            eprintln!(
+                "commit: {} MB section made in {made_ms:.1} ms; the system's commit {before} -> {after} MB of {limit} MB (left {} MB); RAM free {free} -> {free_after} MB; working set {ws_before} -> {ws_after} MB",
+                POOL >> 20,
+                limit.saturating_sub(after)
+            );
+            let whole = open(&device, From::Section(section as usize));
+            eprintln!("the whole section opened as one heap: {}", hr(&whole));
+            drop(whole);
+            windows_sys::Win32::Foundation::CloseHandle(section);
+            // The largest section that opens as one heap (the pool can be
+            // several: the directory says each page's view).
+            let mut largest = 0u64;
+            for mb in [512u64, 1024, 2048, 3072, 4000, 4095, 4096, 4097, 5120] {
+                let bytes = mb << 20;
+                let s = mem::CreateFileMappingW(invalid, std::ptr::null(), mem::PAGE_READWRITE | mem::SEC_COMMIT, (bytes >> 32) as u32, bytes as u32, std::ptr::null());
+                if s.is_null() {
+                    eprintln!("  {mb} MB: no section");
+                    continue;
+                }
+                let started = std::time::Instant::now();
+                let h = open(&device, From::Section(s as usize));
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+                let placed = h.as_ref().ok().map(|h| place(&device, h, 0, bytes).is_ok());
+                eprintln!("  {mb} MB: opened as a heap {} in {ms:.1} ms, a buffer over all of it {placed:?}", hr(&h));
+                if h.is_ok() && placed == Some(true) {
+                    largest = largest.max(bytes);
+                }
+                drop(h);
+                windows_sys::Win32::Foundation::CloseHandle(s);
+            }
+            eprintln!("the largest section opened as one heap with one buffer over it: {} MB", largest >> 20);
+            assert!(largest >= 512 << 20, "not even 512 MB opens as a heap");
+            // The rest with a section of that size.
+            let section = mem::CreateFileMappingW(invalid, std::ptr::null(), mem::PAGE_READWRITE | mem::SEC_COMMIT, (largest >> 32) as u32, largest as u32, std::ptr::null());
+            let (c0, _, f0) = commit();
+            let heap = open(&device, From::Section(section as usize)).unwrap();
+            let (c1, _, f1) = commit();
+            let pool = place(&device, &heap, 0, largest).unwrap();
+            let (c2, _, f2) = commit();
+            eprintln!(
+                "a {} MB section: made, commit {c0} MB and {f0} MB of RAM free; opened as a heap, {c1} MB and {f1} MB free; a buffer placed over it, {c2} MB and {f2} MB free; working set {} MB",
+                largest >> 20,
+                working_set_mb()
+            );
+            // 2. The card reads 256 MiB from the pool and from its own memory.
+            const BYTES: u64 = 256 << 20;
+            let mut rig = Rig::new(&device).unwrap();
+            let mut own: Option<ID3D12Resource> = None;
+            device
+                .CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                    D3D12_HEAP_FLAG_NONE,
+                    &buffer_desc(BYTES, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                    D3D12_RESOURCE_STATE_COMMON,
+                    None,
+                    &mut own,
+                )
+                .unwrap();
+            let own = own.unwrap();
+            let mut sum: Option<ID3D12Resource> = None;
+            device
+                .CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                    D3D12_HEAP_FLAG_NONE,
+                    &buffer_desc(4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                    D3D12_RESOURCE_STATE_COMMON,
+                    None,
+                    &mut sum,
+                )
+                .unwrap();
+            let sum = sum.unwrap();
+            // Each thread reads 16 dwords a whole pass apart (coalesced),
+            // the group adds them up, one atomic add a group.
+            const SOURCE: &str = "#define RS \"UAV(u0), UAV(u1)\"\n\
+                RWByteAddressBuffer src : register(u0);\n\
+                RWByteAddressBuffer total : register(u1);\n\
+                groupshared uint part[256];\n\
+                [RootSignature(RS)]\n\
+                [numthreads(256, 1, 1)]\n\
+                void main(uint3 id : SV_DispatchThreadID, uint gi : SV_GroupIndex) {\n\
+                  uint s = 0;\n\
+                  [unroll] for (uint k = 0; k < 16; k++) { s += src.Load((id.x + k * 4194304) * 4); }\n\
+                  part[gi] = s;\n\
+                  GroupMemoryBarrierWithGroupSync();\n\
+                  if (gi == 0) { uint t = 0; for (uint j = 0; j < 256; j++) { t += part[j]; } uint o; total.InterlockedAdd(0, t, o); }\n\
+                }\n";
+            let mut code: Option<ID3DBlob> = None;
+            D3DCompile(SOURCE.as_ptr().cast(), SOURCE.len(), s!("spike4"), None, None, s!("main"), s!("cs_5_1"), 0, 0, &mut code, None).unwrap();
+            let code = code.unwrap();
+            let bytes = std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize());
+            let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes).unwrap();
+            let pso: ID3D12PipelineState = device
+                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    pRootSignature: std::mem::transmute_copy(&root),
+                    CS: D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() },
+                    ..Default::default()
+                })
+                .unwrap();
+            let mut read_ms = |src: &ID3D12Resource| {
+                let mut best = f64::MAX;
+                for _ in 0..5 {
+                    let started = std::time::Instant::now();
+                    rig.run(|list| {
+                        list.SetComputeRootSignature(&root);
+                        list.SetPipelineState(&pso);
+                        list.SetComputeRootUnorderedAccessView(0, src.GetGPUVirtualAddress());
+                        list.SetComputeRootUnorderedAccessView(1, sum.GetGPUVirtualAddress());
+                        list.Dispatch((4_194_304 / 256) as u32, 1, 1);
+                    })
+                    .unwrap();
+                    best = best.min(started.elapsed().as_secs_f64() * 1000.0);
+                }
+                best
+            };
+            // An empty dispatch's cost, to take off both.
+            let pool_ms = read_ms(&pool);
+            let own_ms = read_ms(&own);
+            let gbs = |ms: f64| (BYTES as f64 / (1u64 << 30) as f64) / (ms / 1000.0);
+            eprintln!(
+                "read 256 MiB: from the pool (PC memory, over the bus) {pool_ms:.2} ms = {:.1} GiB/s; from the card's own memory {own_ms:.2} ms = {:.1} GiB/s (submission and wait included)",
+                gbs(pool_ms),
+                gbs(own_ms)
+            );
+            let (c3, _, f3) = commit();
+            eprintln!("after the card read 256 MB of it: commit {c3} MB, {f3} MB of RAM free, working set {} MB", working_set_mb());
+            drop(pool);
+            drop(heap);
+            windows_sys::Win32::Foundation::CloseHandle(section);
+            let (back, _, f4) = commit();
+            eprintln!("closed: commit {back} MB, {f4} MB of RAM free");
+        }
+    }
 }

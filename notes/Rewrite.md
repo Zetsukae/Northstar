@@ -130,5 +130,47 @@ Costs to measure before going on (the spikes):
   over 64 scattered pages gathers in 0.17 ms on the owner's card (1.1 ms
   on WARP), submission and wait included. Debug layer on, no message.
 
+- **2026-12-01 M0 spike 4** (`inplace.rs`,
+  `the_whole_pool_committed_and_read_by_the_card`, no game running):
+  - Committing the title's 6.1 GiB pool whole (`SEC_COMMIT`): made at
+    once; the system's commit 18.0 -> 24.2 GB of a 72.8 GB limit (the
+    owner's PC, large page file); no RAM, no working set until used.
+  - **One heap opens at most 4095 MB** (`OpenExistingHeapFromFileMapping`
+    refuses 4096 MB and more: 0x80070057). The pool is two sections then;
+    the directory already names each page's view, so nothing else changes.
+  - **Opening a section as a heap makes it all resident**: the working set
+    went 41 -> 4,137 MB on opening a 4095 MB section (0.3-0.7 s for 3-4 GB),
+    before anything was read. (The 256 MiB probe of 2026-11-30 saw no
+    working set: at that size it went unnoticed or was lazy.) So the whole
+    pool, 6.1 GB, would be held in RAM for the run, never paged out.
+  - **The card reads the pool at 41-43 GiB/s** (PC memory over the bus)
+    against 260-264 GiB/s from its own memory: 6.3x slower.
+
+## M0 verdict (2026-12-01)
+
+The model works: one copy, read and written by both sides through a page
+table (spikes 1, 2), the fixed-function inputs gathered on the card
+(spike 3, 0.17 ms for 4 MiB), the commit affordable on this PC. Two costs
+decide whether it pays:
+
+1. **RAM:** 6.1 GB of the PC's memory held for the run. Today the pool's
+   pages are in RAM only while used (and Windows can page them out), and
+   the copies of title memory take 4-5 GB (windows ~3.9 GB, snapshots,
+   staging). The rewrite drops the copies and pins the pool: the net is
+   unknown until we know how much of the pool the title really uses.
+2. **Bandwidth:** what the card reads from the pool comes over the bus at
+   ~42 GiB/s instead of ~260. Today the card reads host copies in the PC's
+   memory too (shared windows, ~52 GB/s measured on 2026-11-26), so the
+   frames that read title memory by the bus today change little; the
+   copies that moved to the card's memory (`card` copies) would read
+   slower, unless the hot data is cached on the card.
+
+**Next, M1 (measurement in the real game):** the title runs with its pool
+made `SEC_COMMIT` and opened as two heaps, the old layer still doing all
+the work. It answers both open costs in play: how much of the pool is
+resident anyway today (so what pinning really costs in RAM), whether the
+game still starts and runs with the pool pinned on a 32 GB PC, and the
+commit at that moment.
+
 Related: [[Black sand]], [[Distant trees and shadows]], [[Water scramble]],
 [[GPU heap and textures]], [[Debug switches]].
