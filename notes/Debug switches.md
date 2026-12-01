@@ -251,3 +251,12 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   copied whole, whatever the write watch says. With
   `VICTORY_LIGHT_REFRESH=0`: ~1 fps (7 GB copied a frame), for short
   checks only. See [[Rewrite]].
+- `VICTORY_CARD_BUFFERS_MIN_KB=256` A/B (runs kbA/kbB, standing, FSR
+  Performance, on top of the 1 MiB default): 37.7 -> 36.8 ms a frame,
+  copying back 12.6 -> 11.7 ms: within the runs' spread, not made the
+  default. What is left of the copy-back is not the compares: the card
+  really writes ~12 MB a frame that goes back to title memory, ~1 ms a MB.
+  Open question for item 3: how much of it the title's CPU code ever reads
+  (much of what shaders write is read only by the card again); copying
+  back on demand (a page goes back when the CPU first touches it) would
+  skip the rest.
