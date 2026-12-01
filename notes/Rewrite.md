@@ -91,5 +91,17 @@ Costs to measure before going on (the spikes):
   write. `VICTORY_REFRESH_CHECK=1` (a sampled check, normal speed) still
   can.
 
+- **2026-12-01 M0 spike 1 passes** (`inplace.rs`,
+  `the_page_pool_is_one_heap_read_through_a_page_table`, run by name with
+  `--ignored`): a `SEC_COMMIT` section of 16 pages; 8 single-page views of
+  it mapped in a scattered order at consecutive addresses (pages 11, 3, 7,
+  0, 14, 5, 9, 2); the section opened as one heap, one buffer over it; a
+  compute shader reads all 131,072 words of the range through a page table
+  and writes each back changed. The card read every word the CPU wrote
+  through the views, the CPU read through the views every word the card
+  wrote: on the software adapter and on the owner's RX 9060 XT, with the
+  D3D12 debug layer on and no message. One copy, nothing copied, no tile
+  mapping. Next: spike 2 (the translator's accesses through the table).
+
 Related: [[Black sand]], [[Distant trees and shadows]], [[Water scramble]],
 [[GPU heap and textures]], [[Debug switches]].

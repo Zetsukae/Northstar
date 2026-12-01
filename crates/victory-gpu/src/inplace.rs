@@ -1522,4 +1522,203 @@ pub(crate) mod tests {
             mem::VirtualFree(base as *mut c_void, 0, mem::MEM_RELEASE);
         }
     }
+
+    /// Rewrite, M0 spike 1 (`notes/Rewrite.md`): a committed section is the
+    /// page pool; single 64 KiB views of its pages are mapped, in a scattered
+    /// order, at consecutive addresses (as the title maps its physical pages);
+    /// the section is opened as one heap with one buffer over all of it; a
+    /// compute shader reads every word of the title's range through a page
+    /// table (title page -> section page) and writes each back changed. The
+    /// card must read what the CPU wrote through the views, and the CPU must
+    /// read through the views what the card wrote: one copy, nothing copied.
+    /// On the software adapter and on the default adapter (the card). Run by
+    /// name with --ignored --nocapture.
+    #[test]
+    #[ignore = "a spike: run it by name with --ignored --nocapture"]
+    fn the_page_pool_is_one_heap_read_through_a_page_table() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+        const POOL_PAGES: usize = 16;
+        // The title's range: 8 pages, each a page of the pool, scattered.
+        const ORDER: [u32; 8] = [11, 3, 7, 0, 14, 5, 9, 2];
+        const WORDS: usize = ORDER.len() * K64 / 4;
+        let word = |i: usize| (i as u32).wrapping_mul(2_654_435_761) ^ 0x5EED_0000;
+        let mut devices: Vec<(&str, ID3D12Device)> = Vec::new();
+        // SAFETY: plain device creation; the debug layer first, where
+        // Windows has it, so that a call it would refuse fails the test.
+        unsafe {
+            let mut layer: Option<ID3D12Debug> = None;
+            if windows::Win32::Graphics::Direct3D12::D3D12GetDebugInterface(&mut layer).is_ok()
+                && let Some(layer) = &layer
+            {
+                layer.EnableDebugLayer();
+                eprintln!("the D3D12 debug layer is on");
+            }
+            if let Ok(adapter) = crate::host::warp_adapter() {
+                let mut d: Option<ID3D12Device> = None;
+                if windows::Win32::Graphics::Direct3D12::D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut d).is_ok() {
+                    devices.extend(d.map(|d| ("software adapter", d)));
+                }
+            }
+            let mut d: Option<ID3D12Device> = None;
+            if windows::Win32::Graphics::Direct3D12::D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut d).is_ok() {
+                devices.extend(d.map(|d| ("default adapter", d)));
+            }
+        }
+        assert!(!devices.is_empty(), "no D3D12 device");
+        for (name, device) in devices {
+            // SAFETY (the block): a section, placeholder and views of the
+            // test's own, unmapped and closed at the end.
+            unsafe {
+                let process = windows_sys::Win32::System::Threading::GetCurrentProcess();
+                let invalid = windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+                let section = mem::CreateFileMappingW(
+                    invalid,
+                    std::ptr::null(),
+                    mem::PAGE_READWRITE | mem::SEC_COMMIT,
+                    0,
+                    (POOL_PAGES * K64) as u32,
+                    std::ptr::null(),
+                );
+                assert!(!section.is_null(), "{name}: no section");
+                // The title's range: a placeholder cut into single pages,
+                // each replaced by a view of one page of the section.
+                let span = ORDER.len() * K64;
+                let base = mem::VirtualAlloc2(
+                    process,
+                    std::ptr::null(),
+                    span,
+                    mem::MEM_RESERVE | mem::MEM_RESERVE_PLACEHOLDER,
+                    mem::PAGE_NOACCESS,
+                    std::ptr::null_mut(),
+                    0,
+                )
+                .cast::<u8>();
+                assert!(!base.is_null(), "{name}: no placeholder");
+                for page in 0..ORDER.len() - 1 {
+                    mem::VirtualFree(base.add(page * K64).cast(), K64, mem::MEM_RELEASE | mem::MEM_PRESERVE_PLACEHOLDER);
+                }
+                for (page, &at) in ORDER.iter().enumerate() {
+                    let view = mem::MapViewOfFile3(
+                        section,
+                        process,
+                        base.add(page * K64).cast(),
+                        (at as usize * K64) as u64,
+                        K64,
+                        mem::MEM_REPLACE_PLACEHOLDER,
+                        mem::PAGE_READWRITE,
+                        std::ptr::null_mut(),
+                        0,
+                    );
+                    assert!(!view.Value.is_null(), "{name}: view of page {at} not mapped");
+                }
+                // The CPU writes the title's range through its views.
+                let title = base.cast::<u32>();
+                for i in 0..WORDS {
+                    title.add(i).write(word(i));
+                }
+                // The pool as one heap, one buffer over all of it.
+                let heap = open(&device, From::Section(section as usize)).unwrap_or_else(|e| panic!("{name}: the section was not opened as a heap: {e}"));
+                let pool = place(&device, &heap, 0, (POOL_PAGES * K64) as u64).unwrap_or_else(|e| panic!("{name}: no buffer over the heap: {e}"));
+                let mut rig = Rig::new(&device).unwrap();
+                // The page table and the output, in the card's memory.
+                let table_bytes: Vec<u8> = ORDER.iter().flat_map(|p| p.to_le_bytes()).collect();
+                let default = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+                let made = |bytes: usize| {
+                    let mut b: Option<ID3D12Resource> = None;
+                    device
+                        .CreateCommittedResource(
+                            &default,
+                            D3D12_HEAP_FLAG_NONE,
+                            &buffer_desc(bytes as u64, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                            D3D12_RESOURCE_STATE_COMMON,
+                            None,
+                            &mut b,
+                        )
+                        .unwrap();
+                    b.unwrap()
+                };
+                let table = made(table_bytes.len());
+                let out = made(WORDS * 4);
+                rig.store(&table, 0, &table_bytes).unwrap();
+                // Each thread a word of the title's range: read through the
+                // table, kept in `out`, written back changed.
+                const SOURCE: &str = "#define RS \"UAV(u0), UAV(u1), UAV(u2)\"\n\
+                    RWByteAddressBuffer pool : register(u0);\n\
+                    RWByteAddressBuffer table : register(u1);\n\
+                    RWByteAddressBuffer outw : register(u2);\n\
+                    [RootSignature(RS)]\n\
+                    [numthreads(64, 1, 1)]\n\
+                    void main(uint3 id : SV_DispatchThreadID) {\n\
+                      uint address = id.x * 4;\n\
+                      uint at = table.Load((address >> 16) * 4) * 65536 + (address & 0xffff);\n\
+                      uint v = pool.Load(at);\n\
+                      outw.Store(address, v);\n\
+                      pool.Store(at, v ^ 0xA5A5A5A5);\n\
+                    }\n";
+                let mut code: Option<ID3DBlob> = None;
+                let mut errors: Option<ID3DBlob> = None;
+                let compiled = D3DCompile(SOURCE.as_ptr().cast(), SOURCE.len(), s!("spike1"), None, None, s!("main"), s!("cs_5_1"), 0, 0, &mut code, Some(&mut errors));
+                if compiled.is_err() {
+                    let e = errors.map(|e| String::from_utf8_lossy(std::slice::from_raw_parts(e.GetBufferPointer().cast::<u8>(), e.GetBufferSize())).into_owned());
+                    panic!("{name}: the spike's shader did not compile: {e:?}");
+                }
+                let code = code.unwrap();
+                let bytes = std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize());
+                let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes).unwrap();
+                let pso: ID3D12PipelineState = device
+                    .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                        pRootSignature: std::mem::transmute_copy(&root),
+                        CS: D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() },
+                        ..Default::default()
+                    })
+                    .unwrap();
+                rig.run(|list| {
+                    list.SetComputeRootSignature(&root);
+                    list.SetPipelineState(&pso);
+                    list.SetComputeRootUnorderedAccessView(0, pool.GetGPUVirtualAddress());
+                    list.SetComputeRootUnorderedAccessView(1, table.GetGPUVirtualAddress());
+                    list.SetComputeRootUnorderedAccessView(2, out.GetGPUVirtualAddress());
+                    list.Dispatch((WORDS / 64) as u32, 1, 1);
+                })
+                .unwrap_or_else(|e| panic!("{name}: the dispatch failed: {e}"));
+                // The debug layer's errors, if it is on.
+                if let Ok(info) = device.cast::<ID3D12InfoQueue>() {
+                    let errors = (0..info.GetNumStoredMessages())
+                        .filter(|&i| {
+                            let mut size = 0;
+                            let _ = info.GetMessage(i, None, &mut size);
+                            let mut buffer = vec![0u64; size.div_ceil(8)];
+                            let message = buffer.as_mut_ptr().cast::<D3D12_MESSAGE>();
+                            info.GetMessage(i, Some(message), &mut size).is_ok() && {
+                                let m = &*message;
+                                let text = String::from_utf8_lossy(std::slice::from_raw_parts(m.pDescription, m.DescriptionByteLength));
+                                let error = m.Severity.0 <= D3D12_MESSAGE_SEVERITY_ERROR.0;
+                                if error {
+                                    eprintln!("{name}: D3D12 says: {text}");
+                                }
+                                error
+                            }
+                        })
+                        .count();
+                    assert_eq!(errors, 0, "{name}: the debug layer reported errors");
+                }
+                let read = rig.fetch(&out, 0, WORDS * 4).unwrap();
+                let read: Vec<u32> = read.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+                let card_reads = (0..WORDS).filter(|&i| read[i] == word(i)).count();
+                let cpu_reads = (0..WORDS).filter(|&i| title.add(i).read_volatile() == word(i) ^ 0xA5A5_A5A5).count();
+                eprintln!(
+                    "{name}: the card read {card_reads} of {WORDS} words the CPU wrote through scattered views; the CPU read {cpu_reads} of {WORDS} the card wrote through the page table"
+                );
+                drop(pool);
+                drop(heap);
+                for page in 0..ORDER.len() {
+                    mem::UnmapViewOfFile2(process, mem::MEMORY_MAPPED_VIEW_ADDRESS { Value: base.add(page * K64).cast() }, mem::MEM_PRESERVE_PLACEHOLDER);
+                }
+                mem::VirtualFree(base.cast(), 0, mem::MEM_RELEASE);
+                windows_sys::Win32::Foundation::CloseHandle(section);
+                assert_eq!(card_reads, WORDS, "{name}: the card read other bytes than the CPU wrote");
+                assert_eq!(cpu_reads, WORDS, "{name}: the CPU read other bytes than the card wrote");
+            }
+        }
+    }
 }
