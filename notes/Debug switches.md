@@ -279,3 +279,12 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   that has to be handled, not the title. The first run crashed: a guard
   fault on a page whose bytes were already counted went unclaimed; every
   page ever guarded is now claimed.
+- `VICTORY_LAND_DROP=1` (`land.rs`, wrong on purpose): what the card wrote
+  is fetched and taken into the CPU side's copy but never put into title
+  memory: the most landing on demand could save. Runs dropA/dropB
+  (standing, 4K, FSR Performance, the last 30 world seconds): copying back
+  16.1 -> 12.1 ms, preparing 28.6 -> 22.0 ms, copies 59 -> 25 MB (title
+  memory no longer changes under other copies), and yet 22.4 -> 23.3 fps
+  (~4%): the card is ~98% busy by its clock in both. So landing on demand
+  was not built: with the card the limit, the CPU's copy-back is mostly off
+  the frame's path. The next gains are on the card's side.
