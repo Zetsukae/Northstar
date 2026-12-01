@@ -101,6 +101,25 @@ jobs:
             exit 0
           fi
 
+          # Northstar: the branch is rebuilt from this folder on every run,
+          # so its README is written here too (one committed by hand would
+          # be gone on the next run).
+          cat > "${output_dir}/README.md" <<'README'
+          # social-assets: made by Tailor, do not edit
+
+          This branch only holds the images shown in the README of `main`
+          (star history, contributors, footer). They are made by
+          [Tailor](https://github.com/wimpysworld/tailor) in
+          `.github/workflows/tailor-social.yml` on `main`, every day at
+          04:00 UTC, and the branch is then rebuilt from scratch and
+          force-pushed.
+
+          **Do not commit, merge or open pull requests here**: anything
+          changed on this branch is erased by the next run. To change the
+          images, edit `.tailor.yml` on `main`. Do not delete this branch
+          either: the README's images would break until the next run.
+          README
+
           work_dir="$(mktemp -d)"
           trap 'rm -rf "${work_dir}"' EXIT
           compare_dir="${work_dir}/remote"
