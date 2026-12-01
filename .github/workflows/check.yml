@@ -1,0 +1,23 @@
+name: Check mods
+
+on:
+  pull_request:
+    branches: [mods]
+  push:
+    branches: [mods]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check mods
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Check every mod and the index
+        run: python tools/check.py
