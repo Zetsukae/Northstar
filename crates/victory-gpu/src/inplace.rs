@@ -1721,4 +1721,203 @@ pub(crate) mod tests {
             }
         }
     }
+
+    /// Rewrite, M0 spike 3 (`notes/Rewrite.md`): what fixed-function
+    /// hardware reads must be one run of memory (an index buffer, indirect
+    /// arguments), but the title's pages behind it are scattered in the pool.
+    /// The card gathers them itself: one copy per run of a page, from the
+    /// buffer over the pool heap into a buffer of its own memory, right
+    /// before use. Checked: an index buffer of 40,000 dwords over three
+    /// scattered pages arrives whole; dispatch arguments that straddle two
+    /// scattered pages, gathered, drive an indirect dispatch that runs as
+    /// many groups as they say; and the cost of gathering 4 MiB. On the
+    /// software adapter and the default adapter, with the debug layer where
+    /// Windows has it. Run by name with --ignored --nocapture.
+    #[test]
+    #[ignore = "a spike: run it by name with --ignored --nocapture"]
+    fn scattered_pages_are_gathered_on_the_card_for_fixed_function_reads() {
+        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+        const POOL_PAGES: usize = 80;
+        let k64 = K64 as u64;
+        let mut devices: Vec<(&str, ID3D12Device)> = Vec::new();
+        // SAFETY: plain device creation, the debug layer first.
+        unsafe {
+            let mut layer: Option<ID3D12Debug> = None;
+            if D3D12GetDebugInterface(&mut layer).is_ok()
+                && let Some(layer) = &layer
+            {
+                layer.EnableDebugLayer();
+            }
+            if let Ok(adapter) = crate::host::warp_adapter() {
+                let mut d: Option<ID3D12Device> = None;
+                if D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut d).is_ok() {
+                    devices.extend(d.map(|d| ("software adapter", d)));
+                }
+            }
+            let mut d: Option<ID3D12Device> = None;
+            if D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut d).is_ok() {
+                devices.extend(d.map(|d| ("default adapter", d)));
+            }
+        }
+        assert!(!devices.is_empty(), "no D3D12 device");
+        // The runs of a title range [at, at + len) over its pages, `table`
+        // giving each title page's place in the pool: (pool byte, bytes).
+        let runs = |table: &[u64], at: u64, len: u64| {
+            let mut runs = Vec::new();
+            let mut a = at;
+            while a < at + len {
+                let n = (k64 - a % k64).min(at + len - a);
+                runs.push((table[(a / k64) as usize] * k64 + a % k64, n));
+                a += n;
+            }
+            runs
+        };
+        for (name, device) in devices {
+            // SAFETY (the block): a section of the test's own, mapped whole
+            // for the CPU, opened as a heap with one buffer over it.
+            unsafe {
+                let invalid = windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+                let section = mem::CreateFileMappingW(invalid, std::ptr::null(), mem::PAGE_READWRITE | mem::SEC_COMMIT, 0, (POOL_PAGES * K64) as u32, std::ptr::null());
+                assert!(!section.is_null(), "{name}: no section");
+                let whole = mem::MapViewOfFile(section, mem::FILE_MAP_ALL_ACCESS, 0, 0, 0);
+                assert!(!whole.Value.is_null(), "{name}: no view of the section");
+                let pool_bytes = whole.Value.cast::<u8>();
+                let heap = open(&device, From::Section(section as usize)).unwrap_or_else(|e| panic!("{name}: no heap: {e}"));
+                let pool = place(&device, &heap, 0, (POOL_PAGES * K64) as u64).unwrap();
+                let mut rig = Rig::new(&device).unwrap();
+                let made = |bytes: u64, flags: D3D12_RESOURCE_FLAGS| {
+                    let mut b: Option<ID3D12Resource> = None;
+                    device
+                        .CreateCommittedResource(
+                            &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                            D3D12_HEAP_FLAG_NONE,
+                            &buffer_desc(bytes, flags),
+                            D3D12_RESOURCE_STATE_COMMON,
+                            None,
+                            &mut b,
+                        )
+                        .unwrap();
+                    b.unwrap()
+                };
+                // The title's address space: page p of it at pool page
+                // table[p] (title pages 0..64 over pool pages 79, 78, ...).
+                let table: Vec<u64> = (0..64u64).map(|p| (POOL_PAGES as u64 - 1) - p).collect();
+                let write = |at: u64, bytes: &[u8]| {
+                    for (i, &b) in bytes.iter().enumerate() {
+                        let a = at + i as u64;
+                        pool_bytes.add((table[(a / k64) as usize] * k64 + a % k64) as usize).write(b);
+                    }
+                };
+                // 1. An index buffer of 40,000 dwords from 32 KiB into a
+                // page: over three scattered pages.
+                let indices: Vec<u32> = (0..40_000u32).map(|i| i.wrapping_mul(7919) ^ 0x1234).collect();
+                let index_at = k64 / 2;
+                let index_bytes: Vec<u8> = indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+                write(index_at, &index_bytes);
+                let gathered = made(index_bytes.len() as u64, D3D12_RESOURCE_FLAG_NONE);
+                let index_runs = runs(&table, index_at, index_bytes.len() as u64);
+                rig.run(|list| {
+                    let mut to = 0;
+                    for &(from, n) in &index_runs {
+                        list.CopyBufferRegion(&gathered, to, &pool, from, n);
+                        to += n;
+                    }
+                })
+                .unwrap_or_else(|e| panic!("{name}: the gather failed: {e}"));
+                let got = rig.fetch(&gathered, 0, index_bytes.len()).unwrap();
+                assert_eq!(index_runs.len(), 3, "the index buffer should span three pages");
+                assert!(got == index_bytes, "{name}: the gathered index buffer differs");
+                // 2. Dispatch arguments (7, 3, 1) straddling the end of
+                // title page 10: four bytes in it, eight in the next.
+                let args_at = 11 * k64 - 4;
+                let args: Vec<u8> = [7u32, 3, 1].iter().flat_map(|a| a.to_le_bytes()).collect();
+                write(args_at, &args);
+                let gathered_args = made(12, D3D12_RESOURCE_FLAG_NONE);
+                let counter = made(4, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+                rig.store(&counter, 0, &[0; 4]).unwrap();
+                const SOURCE: &str = "#define RS \"UAV(u0)\"\nRWByteAddressBuffer c : register(u0);\n[RootSignature(RS)]\n[numthreads(1, 1, 1)]\nvoid main() { uint o; c.InterlockedAdd(0, 1, o); }\n";
+                let mut code: Option<ID3DBlob> = None;
+                D3DCompile(SOURCE.as_ptr().cast(), SOURCE.len(), s!("spike3"), None, None, s!("main"), s!("cs_5_1"), 0, 0, &mut code, None).unwrap();
+                let code = code.unwrap();
+                let bytes = std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize());
+                let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes).unwrap();
+                let pso: ID3D12PipelineState = device
+                    .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                        pRootSignature: std::mem::transmute_copy(&root),
+                        CS: D3D12_SHADER_BYTECODE { pShaderBytecode: bytes.as_ptr().cast(), BytecodeLength: bytes.len() },
+                        ..Default::default()
+                    })
+                    .unwrap();
+                let argument = D3D12_INDIRECT_ARGUMENT_DESC { Type: D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, ..Default::default() };
+                let mut signature: Option<ID3D12CommandSignature> = None;
+                device
+                    .CreateCommandSignature(
+                        &D3D12_COMMAND_SIGNATURE_DESC { ByteStride: 12, NumArgumentDescs: 1, pArgumentDescs: &argument, NodeMask: 0 },
+                        None,
+                        &mut signature,
+                    )
+                    .unwrap();
+                let signature = signature.unwrap();
+                let args_runs = runs(&table, args_at, 12);
+                assert_eq!(args_runs.len(), 2, "the arguments should straddle two pages");
+                rig.run(|list| {
+                    let mut to = 0;
+                    for &(from, n) in &args_runs {
+                        list.CopyBufferRegion(&gathered_args, to, &pool, from, n);
+                        to += n;
+                    }
+                    list.ResourceBarrier(&[crate::host::transition(&gathered_args, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT)]);
+                    list.SetComputeRootSignature(&root);
+                    list.SetPipelineState(&pso);
+                    list.SetComputeRootUnorderedAccessView(0, counter.GetGPUVirtualAddress());
+                    list.ExecuteIndirect(&signature, 1, &gathered_args, 0, None, 0);
+                })
+                .unwrap_or_else(|e| panic!("{name}: the indirect dispatch failed: {e}"));
+                let ran = u32::from_le_bytes(rig.fetch(&counter, 0, 4).unwrap().try_into().unwrap());
+                assert_eq!(ran, 21, "{name}: the gathered arguments did not drive the dispatch");
+                // 3. The cost of a gather: 4 MiB over 64 scattered pages,
+                // the best of three.
+                let big = made(64 * k64, D3D12_RESOURCE_FLAG_NONE);
+                let big_runs = runs(&table, 0, 64 * k64);
+                let mut best = f64::MAX;
+                for _ in 0..3 {
+                    let started = std::time::Instant::now();
+                    rig.run(|list| {
+                        let mut to = 0;
+                        for &(from, n) in &big_runs {
+                            list.CopyBufferRegion(&big, to, &pool, from, n);
+                            to += n;
+                        }
+                    })
+                    .unwrap();
+                    best = best.min(started.elapsed().as_secs_f64() * 1000.0);
+                }
+                // The debug layer's errors, if it is on.
+                if let Ok(info) = device.cast::<ID3D12InfoQueue>() {
+                    let mut errors = 0;
+                    for i in 0..info.GetNumStoredMessages() {
+                        let mut size = 0;
+                        let _ = info.GetMessage(i, None, &mut size);
+                        let mut buffer = vec![0u64; size.div_ceil(8)];
+                        let message = buffer.as_mut_ptr().cast::<D3D12_MESSAGE>();
+                        if info.GetMessage(i, Some(message), &mut size).is_ok() {
+                            let m = &*message;
+                            if m.Severity.0 <= D3D12_MESSAGE_SEVERITY_ERROR.0 {
+                                eprintln!("{name}: D3D12 says: {}", String::from_utf8_lossy(std::slice::from_raw_parts(m.pDescription, m.DescriptionByteLength)));
+                                errors += 1;
+                            }
+                        }
+                    }
+                    assert_eq!(errors, 0, "{name}: the debug layer reported errors");
+                }
+                eprintln!(
+                    "{name}: an index buffer over 3 scattered pages gathered whole; dispatch arguments over 2 pages gathered and drove {ran} groups; 4 MiB over 64 pages gathered in {best:.2} ms (with the submission and wait)"
+                );
+                drop(pool);
+                drop(heap);
+                let _ = mem::UnmapViewOfFile(whole);
+                windows_sys::Win32::Foundation::CloseHandle(section);
+            }
+        }
+    }
 }

@@ -120,5 +120,15 @@ Costs to measure before going on (the spikes):
   M3 is to route buffer descriptors' accesses (`buffer()`, descriptors from
   tables) through the same directory when the pool is on.
 
+- **2026-12-01 M0 spike 3 passes** (`inplace.rs`,
+  `scattered_pages_are_gathered_on_the_card_for_fixed_function_reads`):
+  what fixed-function hardware reads is gathered on the card, one
+  `CopyBufferRegion` per run of a page from the buffer over the pool heap
+  into a buffer of the card's memory. An index buffer of 40,000 dwords over
+  three scattered pages arrives whole; dispatch arguments over two pages,
+  gathered, drive an indirect dispatch of the 21 groups they say; 4 MiB
+  over 64 scattered pages gathers in 0.17 ms on the owner's card (1.1 ms
+  on WARP), submission and wait included. Debug layer on, no message.
+
 Related: [[Black sand]], [[Distant trees and shadows]], [[Water scramble]],
 [[GPU heap and textures]], [[Debug switches]].
