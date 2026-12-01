@@ -92,12 +92,14 @@ struct Settings {
 
 /// Northstar's own folder: `%LOCALAPPDATA%\victory` on Windows,
 /// `~/.local/share/victory` on Linux (outside the Proton prefix, so that
-/// the cache and the saves outlive it).
+/// the cache and the saves outlive it). The same for the AppImage and the
+/// Flatpak, whose `XDG_DATA_HOME` is its own (`~/.var/app/…`).
 fn victory_home() -> Option<PathBuf> {
     let base = if cfg!(target_os = "windows") {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {
         std::env::var_os("XDG_DATA_HOME")
+            .filter(|_| !compat::in_flatpak())
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
     };
@@ -723,10 +725,7 @@ async fn play_game(
     command
         .arg("run")
         .arg(host_path(&executable))
-        .args(["--execute", "--console", settings.console.as_str()])
-        .stdin(Stdio::null())
-        .stdout(output)
-        .stderr(errors);
+        .args(["--execute", "--console", settings.console.as_str()]);
     // Only these settings: what the launcher's own environment holds of
     // Northstar's switches is left out.
     for (name, _) in std::env::vars_os() {
@@ -782,6 +781,9 @@ async fn play_game(
     if let Some(dir) = victory.parent() {
         command.current_dir(dir);
     }
+    // In a Flatpak, Proton runs on the host (see [`compat::on_host`]).
+    let mut command = compat::on_host(command);
+    command.stdin(Stdio::null()).stdout(output).stderr(errors);
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -860,7 +862,8 @@ fn open(target: &std::ffi::OsStr) -> Result<(), String> {
     let opened = {
         let mut command = Command::new("xdg-open");
         compat::host_environment(&mut command);
-        command.arg(target).spawn()
+        command.arg(target);
+        compat::on_host(command).spawn()
     };
     opened.map(drop).map_err(|error| format!("Could not open it: {error}"))
 }

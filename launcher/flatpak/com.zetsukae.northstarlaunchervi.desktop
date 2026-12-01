@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Northstar Launcher
+Comment=Play with Northstar
+Exec=northstar-launcher-vi
+Icon=com.zetsukae.northstarlaunchervi
+Categories=Game;
+Terminal=false
+StartupWMClass=northstar-launcher-vi

@@ -44,4 +44,17 @@ npx tauri build --bundles appimage --config \
   '{"bundle":{"resources":{"../../target/x86_64-pc-windows-msvc/release/victory.exe":"victory.exe"}}}' -- --locked
 ```
 
-Releases attach the same AppImage, built from the Windows job's `victory.exe`.
+And the Flatpak, from the launcher built for Linux (`npx tauri build --no-bundle`), on GNOME's
+runtime (`flatpak install --user flathub org.gnome.Platform//51`; no SDK needed):
+
+```bash
+launcher/flatpak/build.sh launcher/src-tauri/target/release/northstar-launcher-vi \
+  target/x86_64-pc-windows-msvc/release/victory.exe Northstar-Launcher.flatpak
+flatpak install --user Northstar-Launcher.flatpak
+```
+
+In the Flatpak the launcher sees the host's files and has the host run Proton
+(`flatpak-spawn --host`): Proton, its Python and Steam are the host's. The saves and
+shaders are the same `~/.local/share/victory` as the AppImage's.
+
+Releases attach the same Flatpak and AppImage, built from the Windows job's `victory.exe`.
