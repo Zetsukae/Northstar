@@ -1,0 +1,24 @@
+# Tailor (https://github.com/wimpysworld/tailor) is used here only for the
+# README's star history and contributors images. Nothing else is managed:
+# do not run `tailor fit` or `tailor alter` without reviewing what they add.
+#
+# .github/workflows/tailor-social.yml runs `tailor social --live` every day
+# and pushes the images to the orphan `social-assets` branch.
+social:
+  enabled: true
+  theme: dark
+  readme:
+    header: false
+    community: none
+    stats: false
+    star_history:
+      enabled: true
+      min_stars: 0
+      min_days: 0
+    sponsors: "false"
+    demo: false
+    contributors: true
+    footer: true
+  live:
+    branch: social-assets
+    schedule: "0 4 * * *"

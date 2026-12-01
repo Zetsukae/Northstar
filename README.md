@@ -205,7 +205,25 @@ commits taken from elsewhere name the commit and its author.
   title behaves under another layer; no code of it is here.
 - This fork's changes were made with [Claude Code](https://claude.com/claude-code).
 
+## Stars and contributors
+
+<!-- tailor:social-stars:start -->
+<p align="center"><a href="https://github.com/Zetsukae/Northstar-AMD"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Zetsukae/Northstar-AMD/social-assets/stars-dark.svg"><img src="https://raw.githubusercontent.com/Zetsukae/Northstar-AMD/social-assets/stars-light.svg" alt="Northstar-AMD star history"></picture></a></p>
+<!-- tailor:social-stars:end -->
+
+<!-- tailor:social-contributors:start -->
+<p align="center"><a href="https://github.com/Zetsukae/Northstar-AMD/graphs/contributors"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Zetsukae/Northstar-AMD/social-assets/contributors-dark.svg"><img src="https://raw.githubusercontent.com/Zetsukae/Northstar-AMD/social-assets/contributors-light.svg" alt="Northstar-AMD contributors"></picture></a></p>
+<!-- tailor:social-contributors:end -->
+
+The images are made by [Tailor](https://github.com/wimpysworld/tailor)
+(`.github/workflows/tailor-social.yml`, set in `.tailor.yml`) once a day and
+kept on the `social-assets` branch.
+
 ## License
 
 GPL-3.0-or-later, as VIctory. See [LICENSE](LICENSE); the one file that is not
 covered is named in [docs/asset-policy.md](docs/asset-policy.md).
+
+<!-- tailor:social-footer:start -->
+<p align="center"><a href="https://tailor.wimpys.world"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Zetsukae/Northstar-AMD/social-assets/footer-dark.svg"><img src="https://raw.githubusercontent.com/Zetsukae/Northstar-AMD/social-assets/footer-light.svg" alt="Fitted by Tailor"></picture></a></p>
+<!-- tailor:social-footer:end -->

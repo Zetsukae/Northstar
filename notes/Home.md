@@ -29,3 +29,8 @@ the *why* here, not a copy of the code.
   ruled out. A ruled-out idea saves the next agent an afternoon.
 - Never name the game; never paste anything taken from it (see
   [[Working rules]]).
+
+- Known issue (reported 2026-11-30): in a crash the player's car shows
+  damage that is not there (a wheel seen flying off, the car whole when
+  looked at again). Not looked into; an F9 capture at the moment would
+  show which draws.
