@@ -1033,6 +1033,10 @@ body[data-input-mode="controller"] .keyboard-control-hint {
   color: #2a1633;
 }
 
+.settings-row-label {
+  flex-shrink: 0;
+}
+
 .settings-row-label em {
   margin-left: 8px;
   padding: 1px 6px;
@@ -1048,16 +1052,23 @@ body[data-input-mode="controller"] .keyboard-control-hint {
 
 .settings-switch {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 10px;
   white-space: nowrap;
 }
 
+/* A long value (a Proton's name) is cut, never the arrows: the whole of it
+   is in the detail panel and on hover. */
 .settings-value {
+  min-width: 0;
+  overflow: hidden;
   font-weight: 600;
+  text-overflow: ellipsis;
 }
 
 .settings-index {
+  flex-shrink: 0;
   min-width: 3.4em;
   opacity: 0.75;
   font-size: 15px;
@@ -1067,6 +1078,7 @@ body[data-input-mode="controller"] .keyboard-control-hint {
 
 .settings-arrow {
   display: grid;
+  flex-shrink: 0;
   width: 22px;
   height: 26px;
   place-items: center;
@@ -1113,6 +1125,7 @@ body[data-input-mode="controller"] .keyboard-control-hint {
 }
 
 .settings-detail-value::before {
+  flex-shrink: 0;
   width: 14px;
   height: 14px;
   border: 3px solid rgb(255 255 255 / 85%);

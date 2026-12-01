@@ -25,3 +25,23 @@ Install Node.js and Rust (on Windows, the C++ build tools too), then:
 npm.cmd install
 npm.cmd run tauri dev
 ```
+
+## Linux
+
+Northstar (`victory.exe`) is a Windows program: on Linux the launcher starts it through
+a Proton found on the PC (Steam's own, or GE-Proton in `compatibilitytools.d`), chosen
+in Settings > Compatibility ("Automatic" takes the newest). It runs in the launcher's
+own prefix (`~/.local/share/com.zetsukae.northstarlaunchervi/proton`); the translated
+shaders and the saves are kept in `~/.local/share/victory`, outside it.
+
+Build `victory.exe` from Linux with [cargo-xwin](https://github.com/rust-cross/cargo-xwin)
+(it fetches Microsoft's CRT and SDK), then the AppImage with it inside:
+
+```bash
+cargo xwin build --release -p victory --locked --target x86_64-pc-windows-msvc
+cd launcher && npm ci
+npx tauri build --bundles appimage --config \
+  '{"bundle":{"resources":{"../../target/x86_64-pc-windows-msvc/release/victory.exe":"victory.exe"}}}' -- --locked
+```
+
+Releases attach the same AppImage, built from the Windows job's `victory.exe`.

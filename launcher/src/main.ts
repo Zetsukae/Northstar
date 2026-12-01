@@ -518,7 +518,12 @@ type GameSettings = {
   crashDiagnostics: boolean;
   upscaler: string;
   frameGeneration: boolean;
+  proton: string;
 };
+
+// Linux: the Protons found on the PC, one of which runs Northstar.
+type Proton = { name: string; path: string };
+type Compatibility = { available: boolean; protons: Proton[] };
 
 const settingsForm = requireElement<HTMLFormElement>("#settings-form");
 const settingsStatus = requireElement<HTMLElement>("#settings-status");
@@ -542,6 +547,7 @@ function fillSettings(settings: GameSettings): void {
   field<HTMLInputElement>("crashDiagnostics").checked = settings.crashDiagnostics;
   field<HTMLSelectElement>("upscaler").value = settings.upscaler;
   field<HTMLInputElement>("frameGeneration").checked = settings.frameGeneration;
+  field<HTMLSelectElement>("proton").value = settings.proton;
 }
 
 function readSettings(): GameSettings {
@@ -556,6 +562,7 @@ function readSettings(): GameSettings {
     crashDiagnostics: field<HTMLInputElement>("crashDiagnostics").checked,
     upscaler: field<HTMLSelectElement>("upscaler").value,
     frameGeneration: field<HTMLInputElement>("frameGeneration").checked,
+    proton: field<HTMLSelectElement>("proton").value,
   };
 }
 
@@ -570,8 +577,33 @@ settingsForm.addEventListener("change", () => {
     });
 });
 
-void invoke<GameSettings>("get_settings")
-  .then((settings) => {
+/** Settings > Compatibility (Linux): "Automatic" (the newest), then each Proton found. */
+function showCompatibility(compatibility: Compatibility): void {
+  if (!compatibility.available) {
+    return;
+  }
+  // AMD's DLLs are looked for in the Linux data folder.
+  for (const row of SETTING_ROWS) {
+    row.help = row.help.replace("%LOCALAPPDATA%\\victory\\fidelityfx", "~/.local/share/victory/fidelityfx");
+  }
+  const select = field<HTMLSelectElement>("proton");
+  const [newest] = compatibility.protons;
+  const automatic = new Option(newest ? `Automatic (${newest.name})` : "None found", "");
+  select.replaceChildren(automatic, ...compatibility.protons.map((proton) => new Option(proton.name, proton.path)));
+  SETTING_ROWS.push({
+    name: "proton",
+    label: "Proton",
+    help: newest
+      ? "The Proton that runs Northstar (victory.exe) on Linux, from Steam's libraries and compatibilitytools.d (GE-Proton). Automatic takes the newest. The game runs in the launcher's own prefix."
+      : "No Proton was found. Install Proton from Steam, or put GE-Proton in ~/.local/share/Steam/compatibilitytools.d, then restart the launcher.",
+    section: "Compatibility",
+  });
+  SETTING_SECTIONS = sectionsOf(SETTING_ROWS);
+}
+
+void Promise.all([invoke<Compatibility>("get_compatibility"), invoke<GameSettings>("get_settings")])
+  .then(([compatibility, settings]) => {
+    showCompatibility(compatibility);
     fillSettings(settings);
     renderSettings();
   })
@@ -922,7 +954,11 @@ const SETTING_ROWS: SettingRow[] = [
   },
 ];
 
-const SETTING_SECTIONS = [...new Set(SETTING_ROWS.map((row) => row.section))];
+function sectionsOf(rows: SettingRow[]): string[] {
+  return [...new Set(rows.map((row) => row.section))];
+}
+
+let SETTING_SECTIONS = sectionsOf(SETTING_ROWS);
 let settingsSection = 0;
 let settingsChosen = 0;
 
@@ -1021,6 +1057,7 @@ function renderSettings(): void {
       const value = document.createElement("span");
       value.className = "settings-value";
       value.textContent = labels[at] ?? "";
+      value.title = value.textContent;
       const count = document.createElement("span");
       count.className = "settings-index";
       count.textContent = `${at + 1} / ${labels.length}`;
