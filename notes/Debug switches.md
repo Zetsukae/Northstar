@@ -260,3 +260,22 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   (much of what shaders write is read only by the card again); copying
   back on demand (a page goes back when the CPU first touches it) would
   skip the rest.
+- `VICTORY_BACK_READS=1` (`crates/victory-gpu/src/backreads.rs`): every
+  4 KiB page a copy-back writes gets the guard flag; the first touch after
+  that says who used the bytes. Run backreads3 (standing, 4K, FSR
+  Performance; the probe slows frames to ~90 ms, the counts are what
+  matter), per frame in the world: ~10.7 MB copied back; the title's code
+  touched first ~0.04 MB (its image 0.02 MB written, the C runtime's copies
+  0.02 MB read); our own copies wrote ~2.2 MB first (copied back again
+  before anyone read it); the rest, ~8.5 MB, nobody touched. Our copies
+  also look at ~30 MB of those pages a frame (snapshots and compares for
+  other copies of the same memory): the pages are guarded again after
+  that. Over the run 23.6 GB went back, 66 MB of it was used by the title,
+  4.8 GB lost its guard to protection changes (nearly all while loading).
+  So ~99.6% of what the copy-back writes the CPU never reads. Copying back
+  on demand (keep the card's bytes aside, put a page back when the title or
+  one of our copies first touches it) would skip nearly all of the ~12 ms;
+  our own readers (other copies' snapshots of the same pages) are the part
+  that has to be handled, not the title. The first run crashed: a guard
+  fault on a page whose bytes were already counted went unclaimed; every
+  page ever guarded is now claimed.

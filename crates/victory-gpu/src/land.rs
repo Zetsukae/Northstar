@@ -645,6 +645,9 @@ unsafe fn piece_at(
             // (What was new to the first try was new.)
             done.new = done.new.max(1);
         }
+        if done.dwords > 0 {
+            crate::backreads::wrote(title + from, n, done.dwords * 4);
+        }
         blocks += done.new;
         dwords += done.dwords;
         missing += u64::from(!done.there);
