@@ -305,3 +305,12 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   the layer's own work on the same queue as the title's. Ranking script:
   session scratchpad gpurank.py (averages the last 12 lines, names from
   all-shaders.txt).
+- Card compares A/B 2026-12-01 (standing, 4K, FSR Performance, the last
+  30 world seconds): default 1 MiB cutoff (cmpA) 22.5 fps, 44.4 ms, card
+  98% busy, copying back 16.8 ms; `VICTORY_CARD_BUFFERS_MIN_MB=16` (cmpB)
+  12.3 fps, 81.5 ms, card 64% busy, preparing 75 ms, copying back 39 ms;
+  `VICTORY_CARD_BUFFERS=0` (cmpC) ran the PC out of memory while loading
+  ("memory allocation of 11059200 bytes failed"), no world numbers. The
+  ~5 ms of compares on the card are far cheaper than doing them on the CPU:
+  the default stays. Of the layer's card work, the preludes (~10 ms of
+  uploads on the title's queue) are what is left to try: a copy queue.
