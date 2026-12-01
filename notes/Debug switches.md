@@ -288,3 +288,20 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   (~4%): the card is ~98% busy by its clock in both. So landing on demand
   was not built: with the card the limit, the CPU's copy-back is mostly off
   the frame's path. The next gains are on the card's side.
+- Card profile 2026-12-01 (run gputime4, `VICTORY_GPU_TIMING=1
+  VICTORY_D3D12_DRED=1`, standing, 4K, FSR Performance; timing runs each
+  list alone, so totals are serialized): the title's commands 43-48 ms a
+  frame over ~1,560 pipelines and ~9,700 commands (indirect 20 ms in
+  ~7,500, dispatch 17 ms in ~1,690, mesh 2, draws 2, alias copies 1.5).
+  The 40 heaviest are only ~20 ms; the largest are the lighting passes,
+  each 0.5-1.9 ms: VS_TiledLighting 1.85, CS_Gather_Classified_2 1.39,
+  CS_ScreenProbes_ActivateRays 1.29, CS_ScreenProbes_TemporalResolve_
+  ReflectiveCaustics 1.28, CS_FinalGather_0_1_1_0 1.22, CS_TAA2_Resolve
+  1.16, CS_GenerateShadowMasks_Checkerboard_NoHair 1.01. No single slow
+  shader, as on 2026-11-30. By list: the title's lists 63-67 ms (46-48
+  noted, ~18 ms our work recorded among them, barriers, sending), our
+  preludes (refreshes of copies) ~10 ms in 83 lists, compares of copies
+  in the card's memory ~5 ms in 35. So about 15 ms of the card's time is
+  the layer's own work on the same queue as the title's. Ranking script:
+  session scratchpad gpurank.py (averages the last 12 lines, names from
+  all-shaders.txt).
