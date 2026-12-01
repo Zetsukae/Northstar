@@ -7,9 +7,10 @@ name: Release launcher
 # the same tag) beside the launcher, which looks for it there: a launcher
 # built here cannot find a repository's build folder on a player's PC.
 #
-# Linux: a second job takes that same victory.exe and builds the launcher
-# as an AppImage that carries it ("Northstar-Launcher_0.1.0_amd64.AppImage").
-# There the launcher starts victory.exe through a Proton found on the PC.
+# Linux: the next jobs take that same victory.exe and build the launcher as
+# a Flatpak ("Northstar-Launcher_0.1.0_x86_64.flatpak"), then as an AppImage
+# ("Northstar-Launcher_0.1.0_amd64.AppImage"), each carrying it. There the
+# launcher starts victory.exe through a Proton found on the PC.
 #
 # The attestation (Sigstore, through GitHub) proves the installer was built
 # by this workflow from this repository at that tag, not on someone's PC:
@@ -144,9 +145,97 @@ jobs:
           $exe = '${{ steps.installer.outputs.path }}'
           gh release upload $env:TAG $exe "$exe.sha256" --clobber --repo $env:GITHUB_REPOSITORY
 
+  flatpak:
+    name: Build, attest and attach the Flatpak
+    needs: installer
+    # The launcher is built here as for the AppImage, then packaged on
+    # GNOME's runtime, whose WebKitGTK 4.1 it links to (no SDK: nothing is
+    # compiled in the sandbox).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Take Northstar (victory.exe) from the Windows job
+        uses: actions/download-artifact@v4
+        with:
+          name: victory-exe
+          path: northstar
+
+      - name: Take the version from the tag
+        shell: bash
+        run: |
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "The tag '$TAG' is not of the form vX.Y.Z." >&2
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          test -f northstar/victory.exe
+          for file in launcher/src-tauri/tauri.conf.json launcher/package.json; do
+            jq --arg v "$version" '.version = $v' "$file" > version.json
+            mv version.json "$file"
+          done
+          echo "Building the Flatpak $version for $TAG"
+
+      - name: Install the launcher's system libraries and Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev libssl-dev flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//51
+
+      # The version pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: launcher/package-lock.json
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher/src-tauri -> target
+
+      - name: Install the launcher's packages
+        working-directory: launcher
+        run: npm ci
+
+      - name: Build the launcher
+        working-directory: launcher
+        run: npx tauri build --no-bundle -- --locked
+
+      - name: Build the Flatpak and take its checksum
+        id: flatpak
+        shell: bash
+        run: |
+          mkdir -p out
+          name="Northstar-Launcher_${VERSION}_x86_64.flatpak"
+          launcher/flatpak/build.sh launcher/src-tauri/target/release/northstar-launcher-vi \
+            northstar/victory.exe "out/$name"
+          (cd out && sha256sum "$name" > "$name.sha256")
+          echo "path=out/$name" >> "$GITHUB_OUTPUT"
+          cat "out/$name.sha256"
+
+      - name: Attest where the Flatpak was built
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ steps.flatpak.outputs.path }}
+
+      - name: Attach the Flatpak to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bundle='${{ steps.flatpak.outputs.path }}'
+          gh release upload "$TAG" "$bundle" "$bundle.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+
   appimage:
     name: Build, attest and attach the AppImage
-    needs: installer
+    needs: flatpak
     # The oldest supported runner: an AppImage runs on systems at least as
     # new as the one it was built on.
     runs-on: ubuntu-22.04

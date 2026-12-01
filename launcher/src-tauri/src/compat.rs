@@ -2,6 +2,10 @@
 //! starts it through a Proton found on the PC (Steam's own, or one in a
 //! `compatibilitytools.d` folder such as GE-Proton). The player chooses which
 //! in Settings > Compatibility; "Automatic" takes the newest.
+//!
+//! In a Flatpak, Proton, its Python and Steam are the host's, not the
+//! sandbox's: the launcher has the host run them (`flatpak-spawn --host`,
+//! see [`on_host`]), with the sandbox's paths made the host's.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -89,8 +93,11 @@ fn tool_folders() -> Vec<PathBuf> {
     if let Some(extra) = std::env::var_os("STEAM_EXTRA_COMPAT_TOOLS_PATHS") {
         folders.extend(std::env::split_paths(&extra));
     }
+    // The host's /usr: in a Flatpak, /usr is the runtime's and the host's is
+    // under /run/host.
+    let root = if in_flatpak() { "/run/host" } else { "" };
     for system in ["/usr/share/steam/compatibilitytools.d", "/usr/local/share/steam/compatibilitytools.d"] {
-        folders.push(PathBuf::from(system));
+        folders.push(PathBuf::from(format!("{root}{system}")));
     }
     unique(folders)
 }
@@ -190,6 +197,76 @@ pub fn host_environment(command: &mut std::process::Command) {
     }
 }
 
+/// The file Flatpak describes its sandbox in, inside it.
+const FLATPAK_INFO: &str = "/.flatpak-info";
+
+/// Whether the launcher runs in a Flatpak.
+pub fn in_flatpak() -> bool {
+    Path::new(FLATPAK_INFO).is_file()
+}
+
+/// Where the sandbox's `/app` is on the host (`app-path` in
+/// `/.flatpak-info`).
+fn flatpak_app_path() -> Option<PathBuf> {
+    let info = fs::read_to_string(FLATPAK_INFO).ok()?;
+    info.lines().find_map(|line| line.strip_prefix("app-path=")).map(PathBuf::from)
+}
+
+/// A path in the sandbox as the host sees it: the host's own system under
+/// `/run/host`, the app's files under `/app` (at `app_path`). Every other
+/// path (the home folder, other drives) is the same on both sides, the
+/// sandbox being given the host's files.
+fn host_path_with(path: &Path, app_path: Option<&Path>) -> PathBuf {
+    if let Ok(rest) = path.strip_prefix("/run/host") {
+        return Path::new("/").join(rest);
+    }
+    if let (Some(app), Ok(rest)) = (app_path, path.strip_prefix("/app")) {
+        return app.join(rest);
+    }
+    path.to_path_buf()
+}
+
+/// In a Flatpak, `command` as the host runs it (`flatpak-spawn --host`):
+/// its program, arguments, environment and folder, each path in them the
+/// host's. Variables removed from `command` are not carried over (the host
+/// gives its own environment, without the launcher's). Outside a Flatpak,
+/// `command` itself.
+///
+/// Called once `command` is complete, before its stdin, stdout and stderr
+/// are given (they are given to `flatpak-spawn`, which hands them on).
+pub fn on_host(command: std::process::Command) -> std::process::Command {
+    if !in_flatpak() {
+        return command;
+    }
+    let app = flatpak_app_path();
+    let host = |value: &std::ffi::OsStr| -> std::ffi::OsString {
+        if value.as_encoded_bytes().starts_with(b"/") {
+            host_path_with(Path::new(value), app.as_deref()).into_os_string()
+        } else {
+            value.to_owned()
+        }
+    };
+    let mut spawned = std::process::Command::new("flatpak-spawn");
+    spawned.arg("--host");
+    if let Some(dir) = command.get_current_dir() {
+        let mut option = std::ffi::OsString::from("--directory=");
+        option.push(host(dir.as_os_str()));
+        spawned.arg(option);
+    }
+    for (key, value) in command.get_envs() {
+        if let Some(value) = value {
+            let mut option = std::ffi::OsString::from("--env=");
+            option.push(key);
+            option.push("=");
+            option.push(host(value));
+            spawned.arg(option);
+        }
+    }
+    spawned.arg(host(command.get_program()));
+    spawned.args(command.get_args().map(host));
+    spawned
+}
+
 /// The environment every Proton call of the launcher's gets: the PC's own
 /// (see [`host_environment`]), its prefix, and Steam's folder (which Proton
 /// asks for, even outside Steam).
@@ -222,9 +299,9 @@ pub fn prepare(proton: &Path, compat_data: &Path, victory: &Path) -> Result<(), 
     if fs::read_to_string(&marker).is_ok_and(|kept| kept == stamp) {
         return Ok(());
     }
-    let output = proton_command(proton, compat_data, "run")
-        .arg(victory)
-        .arg("--version")
+    let mut command = proton_command(proton, compat_data, "run");
+    command.arg(victory).arg("--version");
+    let output = on_host(command)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -265,10 +342,8 @@ pub fn end_prefix(proton: &Path, compat_data: &Path) {
     let Some(wineserver) = wineserver(proton) else { return };
     let mut command = std::process::Command::new(wineserver);
     host_environment(&mut command);
-    let _ = command
-        .arg("-k")
-        .env("WINEPREFIX", compat_data.join("pfx"))
-        .status();
+    command.arg("-k").env("WINEPREFIX", compat_data.join("pfx"));
+    let _ = on_host(command).status();
 }
 
 #[cfg(test)]
@@ -295,6 +370,26 @@ mod tests {
         // A variable that does not name the AppImage is left alone.
         assert_eq!(without_appdir(&value("/usr/share:/usr/local/share"), appdir), None);
         assert_eq!(without_appdir(&value("Adwaita:dark"), appdir), None);
+    }
+
+    #[test]
+    fn sandbox_paths_become_the_hosts() {
+        let app = Path::new("/var/lib/flatpak/app/com.zetsukae.northstarlaunchervi/x86_64/master/abc/files");
+        assert_eq!(
+            host_path_with(Path::new("/app/bin/victory.exe"), Some(app)),
+            app.join("bin/victory.exe")
+        );
+        assert_eq!(
+            host_path_with(Path::new("/run/host/usr/share/steam/compatibilitytools.d/GE"), Some(app)),
+            PathBuf::from("/usr/share/steam/compatibilitytools.d/GE")
+        );
+        // The home folder and other drives are the same on both sides.
+        assert_eq!(
+            host_path_with(Path::new("/home/a/.local/share/Steam"), Some(app)),
+            PathBuf::from("/home/a/.local/share/Steam")
+        );
+        // Not a prefix by text alone: /application is not /app.
+        assert_eq!(host_path_with(Path::new("/application/x"), Some(app)), PathBuf::from("/application/x"));
     }
 
     #[test]
