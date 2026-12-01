@@ -311,12 +311,71 @@ fn views_mut() -> std::sync::RwLockWriteGuard<'static, Views> {
 /// The runtime made a section of `bytes` for physical pages; `committed`
 /// if with `SEC_COMMIT` (only such a section can be opened as a heap).
 pub fn title_memory_section(section: usize, bytes: u64, committed: bool) {
-    let mut v = views_mut();
-    v.sections.retain(|s| s.0 != section);
-    // A handle's number given out again: the view was of the section that
-    // had it before (it stays mapped: someone may be writing through it).
-    v.whole.retain(|w| w.0 != section);
-    v.sections.push((section, bytes, committed));
+    {
+        let mut v = views_mut();
+        v.sections.retain(|s| s.0 != section);
+        // A handle's number given out again: the view was of the section that
+        // had it before (it stays mapped: someone may be writing through it).
+        v.whole.retain(|w| w.0 != section);
+        v.sections.push((section, bytes, committed));
+    }
+    if committed && pool_heap() {
+        pool_open_later(section, bytes);
+    }
+}
+
+/// `VICTORY_POOL_HEAP=1` (the rewrite, M1, `notes/Rewrite.md`): the page
+/// pool's committed sections (`xmem`) are opened as heaps, one buffer over
+/// each, and held for the run. Nothing reads them yet: this measures what
+/// holding the pool costs in play (opening makes a section resident).
+fn pool_heap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_POOL_HEAP").is_some_and(|v| v == "1"))
+}
+
+/// The pool's heaps and the buffer over each, by section.
+static POOL: std::sync::Mutex<Vec<(usize, ID3D12Heap, ID3D12Resource)>> = std::sync::Mutex::new(Vec::new());
+
+/// Opens `section` as a heap once the host device is there (the pool is
+/// made before it), on a thread of its own, saying what it cost.
+fn pool_open_later(section: usize, bytes: u64) {
+    let _ = std::thread::Builder::new().name("victory-pool-heap".into()).spawn(move || {
+        let host = loop {
+            if let Some(h) = crate::host::host() {
+                break h;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        let before = (working_set_mb(), system_commit_mb());
+        let started = std::time::Instant::now();
+        let opened = open(&host.device, From::Section(section)).and_then(|heap| place(&host.device, &heap, 0, bytes).map(|b| (heap, b)));
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        let after = (working_set_mb(), system_commit_mb());
+        match opened {
+            Ok((heap, buffer)) => {
+                let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+                pool.push((section, heap, buffer));
+                tracing::info!(
+                    mb = bytes >> 20,
+                    ms,
+                    working_set_mb = format_args!("{} -> {}", before.0, after.0),
+                    system_commit_mb = format_args!("{} -> {}", before.1, after.1),
+                    sections_open = pool.len(),
+                    "the page pool: a committed section opened as a heap and held (VICTORY_POOL_HEAP=1)"
+                );
+            }
+            Err(e) => tracing::warn!(mb = bytes >> 20, error = %e, "the page pool: a section was not opened as a heap"),
+        }
+    });
+}
+
+/// The system's commit charge in MB.
+fn system_commit_mb() -> u64 {
+    use windows_sys::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
+    let mut p = PERFORMANCE_INFORMATION { cb: size_of::<PERFORMANCE_INFORMATION>() as u32, ..Default::default() };
+    // SAFETY: a sized structure.
+    unsafe { K32GetPerformanceInfo(&mut p, p.cb) };
+    (p.CommitTotal * p.PageSize) as u64 >> 20
 }
 
 /// The runtime lets go of a section, and of its handle: no view the title

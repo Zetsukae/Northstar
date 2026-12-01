@@ -172,5 +172,27 @@ resident anyway today (so what pinning really costs in RAM), whether the
 game still starts and runs with the pool pinned on a 32 GB PC, and the
 commit at that moment.
 
+- **2026-12-01 M1 run** (`VICTORY_POOL_HEAP=1`: `xmem` makes the page
+  pool committed sections of 4095 MB at most, `inplace.rs` opens each as a
+  heap with a buffer over it and holds it; the old layer does the work).
+  Runs poolHeapA/poolHeapB, standing: the title's physical pages came as
+  four sections, 710, 185, 4,095 and 2,141 MB, all opened at the start
+  (0.05-0.57 s each); the working set went from 0.7 to 9.0 GB at once.
+  When the world loaded, a host list failed to close with E_OUTOFMEMORY
+  (0x8007000E) and the run ended. Without the switch the PC had only
+  0.7-2.3 GB free in the same scene (private 30 GB, 23 GB of it in RAM):
+  7 GB that Windows can never page out does not fit beside today's copies
+  on a 32 GB PC. The card's share of the PC's memory was not the limit
+  (8.3 of 15.2 GB in use when it failed).
+
+  **What follows:** pinning the WHOLE pool is out on this PC. Pin only
+  what the card reads: the pool cut into small sections (say 64-256 MB),
+  each opened as a heap when the card first needs a page of it, the rest
+  left pageable as today. Today's copies cover about 2.5 GB of pool views
+  (census of 2026-11-30), so the card's part of the pool is likely 2.5-3
+  GB, against 3.9 GB of copies it would replace. That is M1b: measure how
+  many sections the card really needs in play, still with the old layer
+  working.
+
 Related: [[Black sand]], [[Distant trees and shadows]], [[Water scramble]],
 [[GPU heap and textures]], [[Debug switches]].

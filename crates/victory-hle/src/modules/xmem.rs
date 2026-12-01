@@ -34,6 +34,27 @@ use crate::{HleModule, hle_export};
 
 const MIB: usize = 1 << 20;
 
+/// `VICTORY_POOL_HEAP=1` (the rewrite, M1, `notes/Rewrite.md`): the
+/// physical page pool is made of committed sections of at most
+/// [`POOL_SECTION_PAGES`] pages, each of which the GPU side opens as one heap
+/// (`victory_gpu::inplace`). The rest of the layer works as before: this
+/// measures what holding the pool costs.
+pub(crate) fn pool_heap() -> bool {
+    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("VICTORY_POOL_HEAP").is_some_and(|v| v == "1"));
+    *ON
+}
+
+/// Pages of one section of the pool with [`pool_heap`]: the card opens a
+/// section of 4095 MB at most as one heap (refused from 4096 MB on; M0
+/// spike 4).
+const POOL_SECTION_PAGES: usize = 4095 * 16;
+
+/// Whether the pool's sections are committed whole: under Wine (see
+/// [`XMemAllocatePhysicalPages`]) and with [`pool_heap`].
+fn committed_pool() -> bool {
+    on_wine() || pool_heap()
+}
+
 /// Whether we run under Wine (its ntdll exports `wine_get_version`).
 pub(crate) fn on_wine() -> bool {
     static WINE: LazyLock<bool> = LazyLock::new(|| {
@@ -648,57 +669,79 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     }
     // SAFETY: checked non-null.
     let n = unsafe { *count };
-    let Some(size) = n.checked_mul(PAGE).filter(|&s| s > 0) else {
+    // (The bytes asked for must be counted, and not none.)
+    if n.checked_mul(PAGE).filter(|&s| s > 0).is_none() {
         return 0;
-    };
-    // A pagefile-backed section of `size` bytes, its pages committed when
-    // first mapped or written (`commit`): the title asks for 6.1
-    // GiB at once, which a busy host often cannot commit (error 1450).
-    // SAFETY: plain section creation.
-    let handle = unsafe {
-        CreateFileMappingW(
-            INVALID_HANDLE_VALUE,
-            std::ptr::null(),
-            // Under Wine a committed section is a sparse file, free until
-            // touched, and committing a reserved one page by page costs a
-            // wineserver request each that scans every range committed so
-            // far: commit it whole there.
-            PAGE_READWRITE | if on_wine() { SEC_COMMIT } else { SEC_RESERVE },
-            (size as u64 >> 32) as u32,
-            size as u32,
-            std::ptr::null(),
-        )
-    };
-    if handle.is_null() {
-        let error = std::io::Error::last_os_error();
-        tracing::warn!(n, %error, "XMemAllocatePhysicalPages failed");
-        // SAFETY: checked non-null.
-        unsafe { count.write(0) };
-        return 0;
+    }
+    // Pagefile-backed sections, their pages committed when first mapped or
+    // written (`commit`): the title asks for 6.1 GiB at once, which a busy
+    // host often cannot commit (error 1450). With `VICTORY_POOL_HEAP=1`
+    // (the rewrite's pool, `notes/Rewrite.md`) committed whole, and cut
+    // into sections the card can open as one heap each (4095 MB at most).
+    let chunk = if pool_heap() { POOL_SECTION_PAGES } else { n };
+    let mut sections = Vec::new();
+    let mut made = 0;
+    while made < n {
+        let pages_here = (n - made).min(chunk);
+        let bytes = pages_here * PAGE;
+        // SAFETY: plain section creation.
+        let handle = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null(),
+                // Under Wine a committed section is a sparse file, free until
+                // touched, and committing a reserved one page by page costs a
+                // wineserver request each that scans every range committed so
+                // far: commit it whole there.
+                PAGE_READWRITE | if committed_pool() { SEC_COMMIT } else { SEC_RESERVE },
+                (bytes as u64 >> 32) as u32,
+                bytes as u32,
+                std::ptr::null(),
+            )
+        };
+        if handle.is_null() {
+            let error = std::io::Error::last_os_error();
+            tracing::warn!(n, %error, "XMemAllocatePhysicalPages failed");
+            for (h, _) in sections {
+                // SAFETY: sections just made, not handed out.
+                unsafe { CloseHandle(h) };
+            }
+            // SAFETY: checked non-null.
+            unsafe { count.write(0) };
+            return 0;
+        }
+        sections.push((handle, pages_here));
+        made += pages_here;
     }
     tracing::debug!(
         n,
+        sections = sections.len(),
         flags = format_args!("{flags:#x}"),
         "XMemAllocatePhysicalPages"
     );
-    // For the GPU side's in-place census: only a committed section can be
-    // opened as a host heap.
-    victory_gpu::title_memory_section(handle as usize, size as u64, on_wine());
-    let section = Arc::new(Section {
-        handle,
-        pages: n,
-        window: std::sync::OnceLock::new(),
-        committed: (0..n.div_ceil(64)).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(),
-    });
+    let sections: Vec<Arc<Section>> = sections
+        .into_iter()
+        .map(|(handle, pages_here)| {
+            // For the GPU side's in-place census and the pool's heaps: only a
+            // committed section can be opened as a host heap.
+            victory_gpu::title_memory_section(handle as usize, (pages_here * PAGE) as u64, committed_pool());
+            Arc::new(Section {
+                handle,
+                pages: pages_here,
+                window: std::sync::OnceLock::new(),
+                committed: (0..pages_here.div_ceil(64)).map(|_| std::sync::atomic::AtomicU64::new(0)).collect(),
+            })
+        })
+        .collect();
     let mut table = page_table_mut();
     let first = table.next_page;
     table.next_page += n * FRAMES;
-    for index in 0..n {
+    for page in 0..n {
         let slice = Slice {
-            section: section.clone(),
-            index,
+            section: sections[page / chunk].clone(),
+            index: page % chunk,
         };
-        table.pages.insert(first + index * FRAMES, slice);
+        table.pages.insert(first + page * FRAMES, slice);
     }
     // Title memory is touched without our locks: a fault there may wait for
     // a mapping call, which takes them.
@@ -1782,7 +1825,7 @@ fn show(base: usize, len: usize, slice: &Slice, own: bool) -> bool {
 
 /// Commits the section pages a view shows (once per page, whichever view).
 fn commit(base: usize, len: usize) -> bool {
-    if on_wine() {
+    if committed_pool() {
         return true; // sections are committed whole there
     }
     // SAFETY: `[base, base + len)` is a view of a reserved section.
