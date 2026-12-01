@@ -166,12 +166,11 @@ function setState(nextState: LauncherState, detail?: string): void {
   document.querySelector(".game-page")?.classList.toggle("no-game", !hasPath);
   libraryGame.hidden = !hasPath;
   libraryEmpty.hidden = hasPath;
-  // The game's settings only once there is a game; on their page when the
-  // path goes, back to the games page.
-  const settingsItem = document.querySelector<HTMLButtonElement>('.nav-item[data-view="settings"]');
-  if (settingsItem) {
-    settingsItem.hidden = !hasPath;
-    if (!hasPath && settingsItem.classList.contains("is-active")) {
+  // The game's mods and settings only once there is a game; on one of their
+  // pages when the path goes, back to the games page.
+  for (const item of document.querySelectorAll<HTMLButtonElement>('.nav-item[data-view="mods"], .nav-item[data-view="settings"]')) {
+    item.hidden = !hasPath;
+    if (!hasPath && item.classList.contains("is-active")) {
       showView("games");
     }
   }
