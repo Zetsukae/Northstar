@@ -262,8 +262,8 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   skip the rest.
 - `VICTORY_BACK_READS=1` (`crates/victory-gpu/src/backreads.rs`): every
   4 KiB page a copy-back writes gets the guard flag; the first touch after
-  that says who used the bytes. Run backreads3 (standing, 4K, FSR
-  Performance; the probe slows frames to ~90 ms, the counts are what
+  that says who used the bytes. Run backreads3 (standing, 4K, the game's own
+  upscaler; the probe slows frames to ~90 ms, the counts are what
   matter), per frame in the world: ~10.7 MB copied back; the title's code
   touched first ~0.04 MB (its image 0.02 MB written, the C runtime's copies
   0.02 MB read); our own copies wrote ~2.2 MB first (copied back again
@@ -282,14 +282,14 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
 - `VICTORY_LAND_DROP=1` (`land.rs`, wrong on purpose): what the card wrote
   is fetched and taken into the CPU side's copy but never put into title
   memory: the most landing on demand could save. Runs dropA/dropB
-  (standing, 4K, FSR Performance, the last 30 world seconds): copying back
+  (standing, 4K, the game's own upscaler, the last 30 world seconds): copying back
   16.1 -> 12.1 ms, preparing 28.6 -> 22.0 ms, copies 59 -> 25 MB (title
   memory no longer changes under other copies), and yet 22.4 -> 23.3 fps
   (~4%): the card is ~98% busy by its clock in both. So landing on demand
   was not built: with the card the limit, the CPU's copy-back is mostly off
   the frame's path. The next gains are on the card's side.
 - Card profile 2026-12-01 (run gputime4, `VICTORY_GPU_TIMING=1
-  VICTORY_D3D12_DRED=1`, standing, 4K, FSR Performance; timing runs each
+  VICTORY_D3D12_DRED=1`, standing, 4K, the game's own upscaler; timing runs each
   list alone, so totals are serialized): the title's commands 43-48 ms a
   frame over ~1,560 pipelines and ~9,700 commands (indirect 20 ms in
   ~7,500, dispatch 17 ms in ~1,690, mesh 2, draws 2, alias copies 1.5).
@@ -305,7 +305,7 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   the layer's own work on the same queue as the title's. Ranking script:
   session scratchpad gpurank.py (averages the last 12 lines, names from
   all-shaders.txt).
-- Card compares A/B 2026-12-01 (standing, 4K, FSR Performance, the last
+- Card compares A/B 2026-12-01 (standing, 4K, the game's own upscaler, the last
   30 world seconds): default 1 MiB cutoff (cmpA) 22.5 fps, 44.4 ms, card
   98% busy, copying back 16.8 ms; `VICTORY_CARD_BUFFERS_MIN_MB=16` (cmpB)
   12.3 fps, 81.5 ms, card 64% busy, preparing 75 ms, copying back 39 ms;
@@ -316,7 +316,7 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   uploads on the title's queue) are what is left to try: a copy queue.
 - `VICTORY_PRELUDE_SKIP=1` (`host.rs`, wrong on purpose): preludes record a
   texture's first upload only, never its refreshes. Runs preA/preB
-  (standing, 4K, FSR Performance): 22.5 fps both, 44.5/44.4 ms, card 98-99%
+  (standing, 4K, the game's own upscaler): 22.5 fps both, 44.5/44.4 ms, card 98-99%
   busy both. The preludes' ~10 ms in the timing run is mostly the timing
   mode's per-list cost (~38 us x 83); their uploads are off the card's
   critical path. First uploads already go on a copy queue of their own
@@ -343,14 +343,28 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   has ~320 GB/s against the console's 560 GB/s, and these passes are
   gathers over screen-sized textures. Left to try: the legacy checks off
   as an upper bound (wrong where 0 meets an infinity or NaN), and less
-  work (FSR Ultra Performance).
+  work (FSR at a lower render size).
 - `VICTORY_RDNA_FLOAT=31` (`rdna::LEGACY_PLAIN`, wrong on purpose): every
   `v_mul_legacy_f32` and the like as a plain product. Runs plainW (warm-up:
-  every shader translated again), plainA/plainB/plainA2 (standing, 4K, FSR
-  Performance): normal 20.1 fps (facing the house), plain 7.9 fps (facing
+  every shader translated again), plainA/plainB/plainA2 (standing, 4K, the game's own
+  upscaler): normal 20.1 fps (facing the house), plain 7.9 fps (facing
   the lake), normal again from that same place 21.9 fps; card 97-100% busy
   in all; the picture with plain products looked right. So the checks are
   needed: where 0 meets an infinity the product turns into NaN, which shows
   nowhere but makes the card's work ~2.8x (loops running to their limit,
   most likely). The legacy checks stay; the translation of the heaviest
   shaders is not where the frame time is: the card is.
+- Correction (2026-12-01): every run above from backreads3 on (dropA/B,
+  gputime4, cmpA/B/C, preA/B, plainW/A/B/A2) ran without FSR: shot.ps1
+  sets no `VICTORY_FSR_4K`, so the game used its own upscaler (2560x1440
+  input). Only kbA/kbB had FSR Performance (passed by hand). Each A/B
+  compared like with like, so the conclusions stand; the absolute frame
+  times are those of the game's own upscaler.
+- FSR Ultra Performance (`VICTORY_FSR_4K=ultra-performance`, new: AMD mode
+  4, 1280x720 inside 4K). Runs fsrP/fsrU (standing, 4K, 2026-12-01):
+  Performance 23.4 fps (17.9-25.8), 42.9 ms, card 97-98% busy; Ultra
+  Performance 26.8 fps (26.1-27.4), 37.4 ms, card 87-88% busy, preparing
+  25.5 ms. +14%, and the card is no longer the whole limit at 720p input:
+  the CPU's side matters again there. Not in the launcher yet; the picture
+  is the owner's call (shots fsrP-230.png / fsrU-230.png in the session
+  scratchpad, different views).
