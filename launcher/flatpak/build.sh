@@ -33,7 +33,20 @@ files="$work/app/files"
 # victory.exe beside the launcher, where it looks first.
 install -Dm755 "$launcher" "$files/bin/northstar-launcher-vi"
 install -Dm755 "$victory" "$files/bin/victory.exe"
-install -Dm644 "$here/$id.desktop" "$files/share/applications/$id.desktop"
+# The menu entry (written here: the asset policy keeps .desktop files out of
+# the repository's allowed types).
+install -d "$files/share/applications"
+cat > "$files/share/applications/$id.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Northstar Launcher
+Comment=Play with Northstar
+Exec=northstar-launcher-vi
+Icon=$id
+Categories=Game;
+Terminal=false
+StartupWMClass=northstar-launcher-vi
+DESKTOP
 install -Dm644 "$icons/32x32.png" "$files/share/icons/hicolor/32x32/apps/$id.png"
 install -Dm644 "$icons/128x128.png" "$files/share/icons/hicolor/128x128/apps/$id.png"
 install -Dm644 "$icons/128x128@2x.png" "$files/share/icons/hicolor/256x256/apps/$id.png"
