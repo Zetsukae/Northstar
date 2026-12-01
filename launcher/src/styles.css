@@ -888,6 +888,10 @@ body[data-input-mode="controller"] .keyboard-control-hint {
   letter-spacing: 0.06em;
 }
 
+.coming-soon .submit-mod-button {
+  margin: 28px auto 0;
+}
+
 .nav-item:focus-visible,
 .settings-tab:focus-visible,
 .settings-arrow:focus-visible {
@@ -991,7 +995,7 @@ body[data-input-mode="controller"] .keyboard-control-hint {
   flex: 1;
   grid-template-columns: minmax(300px, 500px) 1fr;
   gap: clamp(24px, 4vw, 72px);
-  margin-top: 28px;
+  margin: 28px auto 0;
 }
 
 .settings-column {

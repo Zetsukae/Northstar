@@ -85,6 +85,29 @@ These are not negotiable; a pull request that breaks them cannot be merged.
   measurement found.
 - `docs/architecture.md` is the long form of how the pieces fit.
 
+## Submitting a mod
+
+The launcher's **Mods** page will list mods and install them. Until it
+does, mods are collected here, so that they are ready for it.
+
+To submit one, open an issue titled `Mod: <its name>` with:
+
+- **What it does**, in a few lines, and a screenshot if it changes what
+  you see.
+- **Where to get it**: a link to a release you host yourself (your own
+  GitHub repository is best), with the version and the file's SHA-256.
+- **What it touches**: the files it adds or replaces, and the Northstar
+  version you tested it with.
+- **Its license**, and its source if it holds code.
+
+What a mod must not hold, as everything in this repository (see the
+rules above): files of the game or of any other copyrighted work, or
+anything taken from the console's system software. A mod that needs such
+files must tell the player how to make them from their own copy, and ship
+only its own work. Northstar never hosts mod files: the launcher will
+download each one from the place its author named, and check it against
+the SHA-256 given.
+
 ## Reporting a problem instead
 
 Open an issue with: what you saw, what you expected, your GPU and driver,
