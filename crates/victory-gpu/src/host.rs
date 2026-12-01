@@ -1380,6 +1380,16 @@ pub(crate) struct HostList {
 /// A list's prelude: an allocator and a closed list.
 type Prelude = (ID3D12CommandAllocator, ID3D12GraphicsCommandList);
 
+/// `VICTORY_PRELUDE_SKIP=1` (a measurement, wrong on purpose): preludes
+/// record a texture's first upload only, never its refreshes, so textures
+/// the title rewrites keep their first picture. The bound of what moving
+/// the uploads off the title's queue (a copy queue) could save
+/// (`notes/Debug switches.md`).
+fn prelude_skip_uploads() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_PRELUDE_SKIP").is_some_and(|v| v == "1"))
+}
+
 /// Preludes no list holds now ([`prelude_pool`]), at most [`PRELUDES_KEPT`].
 static SPARE_PRELUDES: Mutex<Vec<Prelude>> = Mutex::new(Vec::new());
 const PRELUDES_KEPT: usize = 256;
@@ -7071,8 +7081,10 @@ impl HostList {
                 for (depth, twin, colour) in &syncs {
                     record_twin_copy(list, &depth.texture, twin, *colour);
                 }
-                for (upload, _) in uploads {
-                    upload.record(self, list);
+                for (upload, first) in uploads {
+                    if *first || !prelude_skip_uploads() {
+                        upload.record(self, list);
+                    }
                 }
                 if !barriers.is_empty() {
                     list.ResourceBarrier(&barriers);

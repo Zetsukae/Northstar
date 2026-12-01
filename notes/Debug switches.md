@@ -314,3 +314,12 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   ~5 ms of compares on the card are far cheaper than doing them on the CPU:
   the default stays. Of the layer's card work, the preludes (~10 ms of
   uploads on the title's queue) are what is left to try: a copy queue.
+- `VICTORY_PRELUDE_SKIP=1` (`host.rs`, wrong on purpose): preludes record a
+  texture's first upload only, never its refreshes. Runs preA/preB
+  (standing, 4K, FSR Performance): 22.5 fps both, 44.5/44.4 ms, card 98-99%
+  busy both. The preludes' ~10 ms in the timing run is mostly the timing
+  mode's per-list cost (~38 us x 83); their uploads are off the card's
+  critical path. First uploads already go on a copy queue of their own
+  (`VICTORY_UPLOAD_AHEAD`, `texture/ahead.rs`). A copy queue for refreshes
+  was not built. What bounds the frame is the title's own work on the card
+  (~43 ms of commands): translated shaders' cost, not the layer's copies.
