@@ -154,7 +154,7 @@ built; to check that a download is the one the workflow made, and not a
 file built elsewhere:
 
 ```powershell
-gh attestation verify Northstar-Launcher_0.1.0_x64-setup.exe --repo Zetsukae/Northstar
+gh attestation verify Northstar-Launcher_0.1.0_x64-setup.exe --repo Zetsukae/Northstar-AMD
 ```
 
 It succeeds only for a file built by that workflow in this repository, and

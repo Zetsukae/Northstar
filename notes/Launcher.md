@@ -53,7 +53,7 @@ launcher: a launcher built on GitHub looked for the repository's build
 folder at the runner's path and found nothing on a player's PC (v0.1.0's
 first installer). Only release builds bundle it: a launcher built from a
 checkout keeps using that checkout's builds. Check one with
-`gh attestation verify <file> --repo Zetsukae/Northstar`. Notes:
+`gh attestation verify <file> --repo Zetsukae/Northstar-AMD`. Notes:
 - The workflow runs from the tagged commit: tag a commit that has it
   (on `main`).
 - Attestations need the repository public (or GitHub Enterprise Cloud).
