@@ -5,6 +5,8 @@
 //! on it with the settings the project plays with. The interface is based on
 //! a launcher by NoOneCanSeeThruTheM00n (MIT).
 
+mod compat;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -83,11 +85,28 @@ struct Settings {
     /// two the game renders. Only with FSR, and AMD's
     /// `amd_fidelityfx_framegeneration_dx12.dll` beside the upscaler.
     frame_generation: bool,
+    /// Linux: the folder of the Proton Northstar runs through, or empty for
+    /// the newest found (Settings > Compatibility).
+    proton: String,
 }
 
-/// Where AMD's upscaler DLL is looked for: `%LOCALAPPDATA%\victory\fidelityfx`.
+/// Northstar's own folder: `%LOCALAPPDATA%\victory` on Windows,
+/// `~/.local/share/victory` on Linux (outside the Proton prefix, so that
+/// the cache and the saves outlive it).
+fn victory_home() -> Option<PathBuf> {
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+    };
+    base.map(|base| base.join("victory"))
+}
+
+/// Where AMD's upscaler DLL is looked for: `fidelityfx` in [`victory_home`].
 fn fidelityfx_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("victory").join("fidelityfx"))
+    victory_home().map(|home| home.join("fidelityfx"))
 }
 
 /// The folder holding AMD's upscaler, if it is there.
@@ -108,6 +127,7 @@ impl Default for Settings {
             crash_diagnostics: false,
             upscaler: "off".to_string(),
             frame_generation: false,
+            proton: String::new(),
         }
     }
 }
@@ -125,6 +145,9 @@ impl Settings {
         }
         if !["off", "quality", "balanced", "performance"].contains(&self.upscaler.as_str()) {
             self.upscaler = defaults.upscaler;
+        }
+        if !compat::is_proton(&self.proton) {
+            self.proton = defaults.proton;
         }
         self
     }
@@ -162,6 +185,10 @@ fn set_settings(app: AppHandle, settings: Settings) -> Result<(), String> {
 
 /// The game's process while the launcher started one.
 struct Game(Mutex<Option<Child>>);
+
+/// Linux: the Proton and prefix of the running game, to end its Windows
+/// processes when the player closes it.
+struct WinePrefix(Mutex<Option<(PathBuf, PathBuf)>>);
 
 #[derive(Clone, PartialEq, Eq)]
 enum PresenceActivity {
@@ -461,12 +488,15 @@ fn kept_path(app: &AppHandle) -> Result<Option<PathBuf>, String> {
 }
 
 /// Northstar's executable: `NORTHSTAR_VICTORY`, else `victory.exe` beside
-/// the launcher, else the repository's own build (a launcher run from it):
+/// the launcher (or in its resources, or beside its AppImage), else the
+/// repository's own build (a launcher run from it; on Linux the Windows
+/// build cross-compiled to `target/x86_64-pc-windows-*`):
 /// the release build, which ran about 10% faster than the diagnostics one
 /// in the same scene (2026-11-30), unless `diagnostics` (the "Crash
 /// diagnostics" setting) asks for the build with the tracing and captures.
-fn victory(diagnostics: bool) -> Result<PathBuf, String> {
-    let name = if cfg!(target_os = "windows") { "victory.exe" } else { "victory" };
+fn victory(app: &AppHandle, diagnostics: bool) -> Result<PathBuf, String> {
+    // A Windows program on every system: on Linux it runs through Proton.
+    let name = "victory.exe";
     let mut places = Vec::new();
     if let Some(path) = std::env::var_os("NORTHSTAR_VICTORY") {
         places.push(PathBuf::from(path));
@@ -474,10 +504,19 @@ fn victory(diagnostics: bool) -> Result<PathBuf, String> {
     if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
         places.push(dir.join(name));
     }
+    if let Ok(dir) = app.path().resource_dir() {
+        places.push(dir.join(name));
+    }
+    if let Some(dir) = std::env::var_os("APPIMAGE").and_then(|image| PathBuf::from(image).parent().map(Path::to_path_buf)) {
+        places.push(dir.join(name));
+    }
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let profiles = if diagnostics { ["diag", "release"] } else { ["release", "diag"] };
     for profile in profiles {
         places.push(repository.join("target").join(profile).join(name));
+        for target in ["x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"] {
+            places.push(repository.join("target").join(target).join(profile).join(name));
+        }
     }
     places
         .into_iter()
@@ -605,7 +644,37 @@ fn running(game: &mut Option<Child>) -> bool {
 
 #[tauri::command]
 // (Asynchronous: on Windows a window made from a synchronous command hangs.)
-async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Playtime>) -> Result<String, String> {
+async fn play_game(
+    app: AppHandle,
+    game: State<'_, Game>,
+    prefix: State<'_, WinePrefix>,
+    playtime: State<'_, Playtime>,
+) -> Result<String, String> {
+    if running(&mut *game.0.lock().map_err(|_| "Could not access the game's state.".to_string())?) {
+        return Err("The game is already running.".to_string());
+    }
+    let victory = victory(&app, kept_settings(&app).crash_diagnostics)?;
+    // On Linux, through Proton, in the launcher's own prefix: made ready
+    // first, before anything is locked (the first time takes Proton a while,
+    // and the launcher's window keeps asking whether the game runs).
+    let proton = if cfg!(target_os = "windows") {
+        None
+    } else {
+        let proton = compat::chosen(&kept_settings(&app).proton).ok_or_else(|| {
+            "No Proton was found. Install Proton from Steam or GE-Proton in compatibilitytools.d, then choose it in Settings > Compatibility.".to_string()
+        })?;
+        let data = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|error| format!("Could not find the launcher's data folder: {error}"))?;
+        let compat_data = compat::compat_data(&data);
+        fs::create_dir_all(&compat_data).map_err(|error| format!("Could not create the Proton prefix: {error}"))?;
+        let (at, prefix, exe) = (proton.clone(), compat_data.clone(), victory.clone());
+        tauri::async_runtime::spawn_blocking(move || compat::prepare(&at, &prefix, &exe))
+            .await
+            .map_err(|error| format!("Could not prepare Proton: {error}"))??;
+        Some((proton, compat_data))
+    };
     let mut game = game.0.lock().map_err(|_| "Could not access the game's state.".to_string())?;
     if running(&mut game) {
         return Err("The game is already running.".to_string());
@@ -617,7 +686,6 @@ async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Pl
     }
     let executable = kept_path(&app)?.ok_or_else(|| "Choose the game's executable first.".to_string())?;
     let title = game_title(&executable);
-    let victory = victory(kept_settings(&app).crash_diagnostics)?;
     // Its output goes to a log beside Northstar's own files.
     let logs = app
         .path()
@@ -638,10 +706,23 @@ async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Pl
         settings.console = "series-x".to_string();
         settings.output = "3840x2160".to_string();
     }
-    let mut command = Command::new(&victory);
+    // Under Proton (`proton runinprefix victory.exe …`, see
+    // [`compat::prepare`]), the paths Northstar is given are as Wine sees
+    // them.
+    let host_path = |path: &Path| -> std::ffi::OsString {
+        if proton.is_some() { compat::windows_path(path).into() } else { path.as_os_str().to_owned() }
+    };
+    let mut command = match &proton {
+        Some((proton, compat_data)) => {
+            let mut command = compat::proton_command(proton, compat_data, "runinprefix");
+            command.arg(&victory);
+            command
+        }
+        None => Command::new(&victory),
+    };
     command
         .arg("run")
-        .arg(&executable)
+        .arg(host_path(&executable))
         .args(["--execute", "--console", settings.console.as_str()])
         .stdin(Stdio::null())
         .stdout(output)
@@ -657,7 +738,19 @@ async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Pl
     // Its window stays out of sight until the splash is done.
     let shown = log.with_extension("shown");
     let _ = fs::remove_file(&shown);
-    command.env("VICTORY_START_HIDDEN", &shown);
+    command.env("VICTORY_START_HIDDEN", host_path(&shown));
+    // Under Proton, Northstar's default folders (`%LOCALAPPDATA%\victory`)
+    // would be inside the prefix: the translated shaders and the saves are
+    // kept in ~/.local/share/victory instead, and outlive a new prefix.
+    if proton.is_some()
+        && let Some(home) = victory_home()
+    {
+        for (name, sub) in [("VICTORY_CACHE_DIR", "cache"), ("VICTORY_DATA_DIR", "data")] {
+            let dir = home.join(sub);
+            fs::create_dir_all(&dir).map_err(|error| format!("Could not create {}: {error}", dir.display()))?;
+            command.env(name, host_path(&dir));
+        }
+    }
     // Over the whole screen; F11 in the game's window changes that.
     command.env("VICTORY_FULLSCREEN", "1");
     command.env("VICTORY_OUTPUT", &settings.output);
@@ -681,7 +774,7 @@ async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Pl
     }
     if let Some(dir) = &fsr {
         command.env("VICTORY_FSR_4K", &settings.upscaler);
-        command.env("VICTORY_FIDELITYFX_DIR", dir);
+        command.env("VICTORY_FIDELITYFX_DIR", host_path(dir));
         if settings.frame_generation && dir.join("amd_fidelityfx_framegeneration_dx12.dll").is_file() {
             command.env("VICTORY_FRAMEGEN", "1");
         }
@@ -697,6 +790,9 @@ async fn play_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Pl
     }
     let child = command.spawn().map_err(|error| format!("Could not start Northstar: {error}"))?;
     *game = Some(child);
+    if let Ok(mut running) = prefix.0.lock() {
+        *running = proton;
+    }
     playtime_state.started_at = Some(std::time::Instant::now());
     drop(playtime);
     drop(game);
@@ -724,11 +820,19 @@ fn get_game_running(app: AppHandle, game: State<'_, Game>, playtime: State<'_, P
 }
 
 #[tauri::command]
-fn close_game(app: AppHandle, game: State<'_, Game>, playtime: State<'_, Playtime>) -> Result<(), String> {
+fn close_game(
+    app: AppHandle,
+    game: State<'_, Game>,
+    prefix: State<'_, WinePrefix>,
+    playtime: State<'_, Playtime>,
+) -> Result<(), String> {
     let mut game = game.0.lock().map_err(|_| "Could not access the game's state.".to_string())?;
     if let Some(mut child) = game.take() {
         child.kill().map_err(|error| format!("Could not close the game: {error}"))?;
         let _ = child.wait();
+    }
+    if let Some((proton, compat_data)) = prefix.0.lock().ok().and_then(|mut running| running.take()) {
+        compat::end_prefix(&proton, &compat_data);
     }
     drop(game);
     finish_playtime(&app, &playtime)?;
@@ -789,6 +893,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Game(Mutex::new(None)))
+        .manage(WinePrefix(Mutex::new(None)))
         .manage(Playtime(Mutex::new(None)))
         .setup(|app| {
             app.manage(DiscordPresence::start());
@@ -798,6 +903,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_settings,
             set_settings,
+            compat::get_compatibility,
             get_game_path,
             set_game_path,
             forget_game_path,
