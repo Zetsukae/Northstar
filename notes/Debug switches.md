@@ -323,3 +323,24 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   (`VICTORY_UPLOAD_AHEAD`, `texture/ahead.rs`). A copy queue for refreshes
   was not built. What bounds the frame is the title's own work on the card
   (~43 ms of commands): translated shaders' cost, not the layer's copies.
+- Heaviest shaders' translations (2026-12-01, `cargo run -p victory-shader
+  --release --example shaderdump -- <out> <containers>` with
+  `VICTORY_HOST_WAVE=64 VICTORY_HOST_RDNA=1` as the game's runs on the
+  RX 9060 XT; containers pulled from known-shaders.bin with the session
+  scratchpad's extract.py; `dxc -dumpbin` for the host IR). Ten programs
+  (lighting, screen probes, final gather, TAA, shadow masks): the host IR
+  holds 1.6-1.9 real operations per console vector or scalar instruction
+  (bitcasts, extractvalues, phis and branches not counted); no scratch
+  arrays (no allocas), no wave emulation loops of note. The most common
+  console instruction in every one is `v_mul_legacy_f32` (607-811 each);
+  even in RDNA mode each multiply not proven safe keeps one compare and
+  one select (`legacy_mul`, `rdna::LEGACY`): about 20% of the ALU
+  operations of TAA2_Resolve, TiledLighting and GenerateShadowMasks. The
+  earlier replay on an RX 7900 XTX had all RDNA float bits worth ~4%
+  (0.4 ms of 18.4 for LEGACY). Scalar constant loads come out one dword
+  per call (pass 64 merges them, measured worth nothing before).
+  So the translation is not grossly slow; the card is: the RX 9060 XT
+  has ~320 GB/s against the console's 560 GB/s, and these passes are
+  gathers over screen-sized textures. Left to try: the legacy checks off
+  as an upper bound (wrong where 0 meets an infinity or NaN), and less
+  work (FSR Ultra Performance).
