@@ -103,5 +103,22 @@ Costs to measure before going on (the spikes):
   D3D12 debug layer on and no message. One copy, nothing copied, no tile
   mapping. Next: spike 2 (the translator's accesses through the table).
 
+- **2026-12-01 M0 spike 2 passes** (`intersect_tests.rs`,
+  `the_node_test_reads_title_memory_through_the_directory_into_a_pool_heap`):
+  the translator already reads title memory by address through a page
+  directory (`lower.rs` `memory()`: 64 KiB page -> copy and offset; root
+  SRV `SLOT_MEMORY`, views from `USER_MEMORY_BASE`, faults to
+  `SLOT_FAULTS`), used today only by the ray-tracing programs and never run
+  on a card before. Pointing every entry at one view over a pool heap (a
+  committed section opened as a heap), each page at its scattered place,
+  the node test (descriptor of numbers over all memory, lowered without the
+  tests' stand-in) matches the CPU reference on the owner's card and on
+  WARP, data over two pages; with the directory naming the wrong pages 23
+  threads differ (the control). So the translation side of the model
+  exists for addresses the code computes (scalar loads by address, flat
+  and global accesses, root views of spilled programs); what remains for
+  M3 is to route buffer descriptors' accesses (`buffer()`, descriptors from
+  tables) through the same directory when the pool is on.
+
 Related: [[Black sand]], [[Distant trees and shadows]], [[Water scramble]],
 [[GPU heap and textures]], [[Debug switches]].

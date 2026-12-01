@@ -858,3 +858,201 @@ fn mask_operations_on_a_joined_number_give_the_number() {
         eprintln!("not run on a device; lowered only");
     }
 }
+
+/// Rewrite, M0 spike 2 (`notes/Rewrite.md`): the title's way of naming the
+/// nodes (a descriptor of numbers over all of memory, the structure's
+/// address in the node pointer), lowered WITHOUT the tests' stand-in, so the
+/// nodes are read through the directory of title memory, as the title's
+/// programs will be. Every directory entry names one view, over one buffer
+/// in a heap opened on a committed section (the page pool of the rewrite),
+/// at that page's offset in the section; the pages lie there in a scattered
+/// order. The results must match the CPU reference on the hardware adapter
+/// and WARP: the translated program reads title memory through a page table
+/// into the pool. Run by name with --ignored --nocapture.
+#[test]
+#[ignore = "a spike: run it by name with --ignored --nocapture"]
+fn the_node_test_reads_title_memory_through_the_directory_into_a_pool_heap() {
+    use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
+    use windows::Win32::System::Memory::{
+        CreateFileMappingW, FILE_MAP_ALL_ACCESS, MapViewOfFile, PAGE_READWRITE, SEC_COMMIT, UnmapViewOfFile,
+    };
+    use windows::core::Interface;
+    const K64: u64 = 64 << 10;
+    let (shader, res) = build(true, WHOLE).expect("lowers through the directory");
+    assert_eq!(res.bvh.len(), 1);
+    assert!(shader.root_srvs.contains(&super::SLOT_MEMORY));
+    assert!(shader.root_uavs.contains(&super::SLOT_FAULTS));
+    // Root parameters as the harness lays them out: user data, then the
+    // root views by slot and kind.
+    let mut views: Vec<(u8, u8)> = shader
+        .root_cbvs
+        .iter()
+        .map(|&r| (r, 0))
+        .chain(shader.root_srvs.iter().map(|&r| (r, 1)))
+        .chain(shader.root_uavs.iter().map(|&r| (r, 2)))
+        .collect();
+    views.sort_unstable();
+    views.dedup();
+    let param = |slot: u8| 1 + views.iter().position(|v| v.0 == slot).unwrap() as u32;
+    // The heap: 0 the records (and nodes) by table, 1 the output, then the
+    // memory copies' views from `BASE_SLOT`: the empty one, then the pool.
+    const BASE_SLOT: u32 = 2;
+    let mut user = vec![0u32; shader.user_data_dwords().max(1) as usize];
+    for u in &shader.user_data {
+        if u.root == RootType::Other(super::USER_MEMORY_BASE) {
+            user[u.index as usize] = BASE_SLOT;
+        }
+    }
+    let (scene, batches) = scene();
+    // The title's memory where the buffer lies, and the pool's pages that
+    // hold it, scattered.
+    // 1 KiB before a page ends (on 256 bytes, as the node pointers need):
+    // the records in one page, the nodes over the next.
+    let base = (BASE / K64 + 1) * K64 - 0x400;
+    let order: [u64; 8] = [5, 1, 7, 3, 0, 6, 2, 4];
+    let pool_pages = 8u64;
+    let _one = super::valu_tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ran = 0;
+    for (label, warp) in [("hardware", false), ("warp", true)] {
+        let Ok(host) = Host::new(warp) else {
+            eprintln!("no SM 6.6 {label} device; skipped");
+            continue;
+        };
+        let (root, pso) = host.compute_pipeline(&shader).unwrap_or_else(|e| panic!("{label}: compute_pipeline failed: {e}"));
+        // SAFETY (the block): a section of the test's own, mapped whole for
+        // the CPU, opened as a heap with one buffer over it.
+        unsafe {
+            let section = CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE | SEC_COMMIT, 0, (pool_pages * K64) as u32, None).unwrap();
+            let whole = MapViewOfFile(section, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+            assert!(!whole.Value.is_null(), "{label}: no view of the section");
+            let pool_bytes = whole.Value.cast::<u8>();
+            let heap: ID3D12Heap = host
+                .device
+                .cast::<ID3D12Device3>()
+                .unwrap()
+                .OpenExistingHeapFromFileMapping(windows::Win32::Foundation::HANDLE(section.0))
+                .unwrap_or_else(|e| panic!("{label}: the section was not opened as a heap: {e}"));
+            let mut pool: Option<ID3D12Resource> = None;
+            host.device
+                .CreatePlacedResource(
+                    &heap,
+                    0,
+                    &D3D12_RESOURCE_DESC {
+                        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                        Width: pool_pages * K64,
+                        Height: 1,
+                        DepthOrArraySize: 1,
+                        MipLevels: 1,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                        Flags: D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                        ..Default::default()
+                    },
+                    D3D12_RESOURCE_STATE_COMMON,
+                    None,
+                    &mut pool,
+                )
+                .unwrap_or_else(|e| panic!("{label}: no buffer over the heap: {e}"));
+            let pool = pool.unwrap();
+            // The pages the faults go to: a buffer of the test's own.
+            let mut faults: Option<ID3D12Resource> = None;
+            host.device
+                .CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+                    D3D12_HEAP_FLAG_NONE,
+                    &D3D12_RESOURCE_DESC {
+                        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                        Width: u64::from(super::MEMORY_FAULTS) * 4,
+                        Height: 1,
+                        DepthOrArraySize: 1,
+                        MipLevels: 1,
+                        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                        ..Default::default()
+                    },
+                    D3D12_RESOURCE_STATE_COMMON,
+                    None,
+                    &mut faults,
+                )
+                .unwrap();
+            let faults = faults.unwrap();
+            for (b, batch) in batches.iter().enumerate() {
+                let data = buffer(&scene, batch, base + u64::from(NODES));
+                let bytes = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), data.len() * 4);
+                // The title's bytes into the pool: title page k of the
+                // range at pool page order[k].
+                let first = base / K64;
+                let pages = (base + bytes.len() as u64).div_ceil(K64) - first;
+                assert!(pages <= order.len() as u64, "the test's buffer outgrew its pages");
+                std::ptr::write_bytes(pool_bytes, 0, (pool_pages * K64) as usize);
+                for (i, &byte) in bytes.iter().enumerate() {
+                    let at = base + i as u64;
+                    let k = at / K64 - first;
+                    pool_bytes.add((order[k as usize] * K64 + at % K64) as usize).write(byte);
+                }
+                // The directory: those pages, all through copy 1 (the pool's
+                // view), each at its page's offset in the pool.
+                let directory = |wrong: bool| {
+                    let mut directory = vec![0u32; 2 * super::MEMORY_PAGES as usize];
+                    for k in 0..pages {
+                        let page = (first + k) as usize;
+                        // `wrong`: each page names the next one's place.
+                        let at = order[((k + u64::from(wrong)) % pages) as usize];
+                        directory[2 * page] = 1;
+                        directory[2 * page + 1] = (at * K64) as u32;
+                    }
+                    directory
+                };
+                let run = |directory: Vec<u32>| {
+                    host.dispatch(
+                        &root,
+                        &pso,
+                        &Dispatch {
+                            roots: vec![
+                                (0, Root::Constants(user.clone())),
+                                (param(super::SLOT_MEMORY), Root::View { srv: true, data: directory }),
+                                (param(super::SLOT_FAULTS), Root::Address { uav: true, va: faults.GetGPUVirtualAddress() }),
+                            ],
+                            views: &[
+                                View::Buffer { data: &data, stride: Stride::Raw },
+                                View::RawUav(4 * THREADS),
+                                View::RawUav(64),
+                                View::External(&pool, (pool_pages * K64 / 4) as u32),
+                            ],
+                            samplers: &[],
+                            groups: [1, 1, 1],
+                        },
+                    )
+                    .unwrap_or_else(|e| panic!("{label}: dispatch failed: {e}"))
+                };
+                // The control: with the directory naming the wrong pages
+                // the results must differ, or the test would pass reading
+                // something other than the pool.
+                if b == 0 && pages > 1 {
+                    let off = run(directory(true));
+                    let differ = (0..THREADS as usize).filter(|&t| batch.get(t).is_some_and(|c| off[0][4 * t..4 * t + 4] != expected(&scene, c, true))).count();
+                    assert!(differ > 0, "{label}: the wrong directory gave the right results");
+                    eprintln!("{label}: with the directory naming the wrong pages, {differ} threads differ (as they must)");
+                }
+                let out = run(directory(false));
+                for t in 0..THREADS as usize {
+                    let want = match batch.get(t) {
+                        Some(c) => expected(&scene, c, true),
+                        None => BEFORE,
+                    };
+                    assert_eq!(&out[0][4 * t..4 * t + 4], want, "{label}, batch {b} thread {t}");
+                }
+            }
+            let _ = UnmapViewOfFile(whole);
+            drop(pool);
+            drop(heap);
+            let _ = CloseHandle(section);
+        }
+        eprintln!("{label}: every batch matches the reference, the nodes read through the directory into a pool heap of scattered pages");
+        ran += 1;
+    }
+    assert!(ran > 0, "no SM 6.6 device available");
+}
