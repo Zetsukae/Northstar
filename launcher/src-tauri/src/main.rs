@@ -857,7 +857,11 @@ fn open(target: &std::ffi::OsStr) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let opened = Command::new("explorer.exe").arg(target).spawn();
     #[cfg(not(target_os = "windows"))]
-    let opened = Command::new("xdg-open").arg(target).spawn();
+    let opened = {
+        let mut command = Command::new("xdg-open");
+        compat::host_environment(&mut command);
+        command.arg(target).spawn()
+    };
     opened.map(drop).map_err(|error| format!("Could not open it: {error}"))
 }
 

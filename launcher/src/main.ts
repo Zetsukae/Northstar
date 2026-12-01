@@ -302,15 +302,15 @@ libraryGame.addEventListener("contextmenu", (event: MouseEvent) => {
   event.preventDefault();
   event.stopPropagation();
 
-  const menuWidth = 190;
-  const menuHeight = 138;
-  const left = Math.min(event.clientX, window.innerWidth - menuWidth - 8);
-  const top = Math.min(event.clientY, window.innerHeight - menuHeight - 8);
-
-  gameContextMenu.style.left = `${Math.max(8, left)}px`;
-  gameContextMenu.style.top = `${Math.max(8, top)}px`;
   updateGameContextMenuState();
   gameContextMenu.hidden = false;
+  // Kept inside the window, by its size as drawn (it is as wide as its
+  // longest item, which depends on the system's font).
+  const { width, height } = gameContextMenu.getBoundingClientRect();
+  const left = Math.min(event.clientX, window.innerWidth - width - 8);
+  const top = Math.min(event.clientY, window.innerHeight - height - 8);
+  gameContextMenu.style.left = `${Math.max(8, left)}px`;
+  gameContextMenu.style.top = `${Math.max(8, top)}px`;
   gameContextMenu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
 });
 

@@ -148,10 +148,54 @@ pub fn compat_data(data_dir: &Path) -> PathBuf {
     data_dir.join("proton")
 }
 
-/// The environment every Proton call of the launcher's gets: its prefix, and
-/// Steam's folder (which Proton asks for, even outside Steam).
+/// A variable's value without the entries inside `appdir`, or `None` when
+/// none is left (the variable is then removed). Unchanged when no entry is
+/// inside it.
+fn without_appdir(value: &std::ffi::OsStr, appdir: &Path) -> Option<Option<std::ffi::OsString>> {
+    let parts: Vec<PathBuf> = std::env::split_paths(value).collect();
+    if !parts.iter().any(|part| part.starts_with(appdir)) {
+        return None;
+    }
+    let kept: Vec<PathBuf> = parts
+        .into_iter()
+        .filter(|part| !part.as_os_str().is_empty() && !part.starts_with(appdir))
+        .collect();
+    Some(if kept.is_empty() { None } else { std::env::join_paths(kept).ok() })
+}
+
+/// Gives a program the launcher starts the PC's own environment, not the
+/// one an AppImage's AppRun made for the launcher: `PYTHONHOME` inside the
+/// AppImage (with which Proton's Python cannot start: "No module named
+/// 'encodings'"), its libraries in `LD_LIBRARY_PATH`, its `bin` in `PATH`,
+/// its GTK and GStreamer modules. Every variable that names the AppImage's
+/// folder loses those entries, or goes. Outside an AppImage, nothing changes.
+pub fn host_environment(command: &mut std::process::Command) {
+    let (Some(appdir), Some(_)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) else {
+        return;
+    };
+    let appdir = PathBuf::from(appdir);
+    for (key, value) in std::env::vars_os() {
+        match without_appdir(&value, &appdir) {
+            None => {}
+            Some(Some(kept)) => {
+                command.env(key, kept);
+            }
+            Some(None) => {
+                command.env_remove(key);
+            }
+        }
+    }
+    for key in ["APPDIR", "APPIMAGE", "ARGV0", "OWD"] {
+        command.env_remove(key);
+    }
+}
+
+/// The environment every Proton call of the launcher's gets: the PC's own
+/// (see [`host_environment`]), its prefix, and Steam's folder (which Proton
+/// asks for, even outside Steam).
 pub fn proton_command(proton: &Path, compat_data: &Path, verb: &str) -> std::process::Command {
     let mut command = std::process::Command::new(proton.join("proton"));
+    host_environment(&mut command);
     command
         .arg(verb)
         .env("STEAM_COMPAT_DATA_PATH", compat_data)
@@ -178,16 +222,25 @@ pub fn prepare(proton: &Path, compat_data: &Path, victory: &Path) -> Result<(), 
     if fs::read_to_string(&marker).is_ok_and(|kept| kept == stamp) {
         return Ok(());
     }
-    let status = proton_command(proton, compat_data, "run")
+    let output = proton_command(proton, compat_data, "run")
         .arg(victory)
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .stderr(std::process::Stdio::piped())
+        .output()
         .map_err(|error| format!("Could not start Proton: {error}"))?;
-    if !status.success() {
-        return Err(format!("Proton could not prepare its prefix in {} ({status}).", compat_data.display()));
+    if !output.status.success() {
+        // Its last words say why (a Python error, a missing runtime...).
+        let said = String::from_utf8_lossy(&output.stderr);
+        let last: Vec<&str> = said.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        let reason = last[last.len().saturating_sub(2)..].join(" ");
+        return Err(format!(
+            "Proton could not prepare its prefix in {} ({}){}",
+            compat_data.display(),
+            output.status,
+            if reason.is_empty() { ".".to_string() } else { format!(": {reason}") }
+        ));
     }
     fs::write(&marker, stamp).map_err(|error| format!("Could not mark the Proton prefix as ready: {error}"))
 }
@@ -210,7 +263,9 @@ pub fn wineserver(proton: &Path) -> Option<PathBuf> {
 /// alone would leave the game running under Wine.
 pub fn end_prefix(proton: &Path, compat_data: &Path) {
     let Some(wineserver) = wineserver(proton) else { return };
-    let _ = std::process::Command::new(wineserver)
+    let mut command = std::process::Command::new(wineserver);
+    host_environment(&mut command);
+    let _ = command
         .arg("-k")
         .env("WINEPREFIX", compat_data.join("pfx"))
         .status();
@@ -223,6 +278,23 @@ mod tests {
     #[test]
     fn linux_paths_land_on_the_z_drive() {
         assert_eq!(windows_path(Path::new("/home/a/Game/game.exe")), "Z:\\home\\a\\Game\\game.exe");
+    }
+
+    #[test]
+    fn the_appimage_entries_leave_the_environment() {
+        let appdir = Path::new("/tmp/.mount_North");
+        let value = |text: &str| std::ffi::OsString::from(text);
+        // Only the AppImage's entries go; the PC's stay, in order.
+        assert_eq!(
+            without_appdir(&value("/tmp/.mount_North/usr/bin/:/usr/local/bin:/usr/bin"), appdir),
+            Some(Some(value("/usr/local/bin:/usr/bin")))
+        );
+        // Nothing of the PC's left: the variable goes.
+        assert_eq!(without_appdir(&value("/tmp/.mount_North/usr/"), appdir), Some(None));
+        assert_eq!(without_appdir(&value("/tmp/.mount_North//usr/share/pyshared/:"), appdir), Some(None));
+        // A variable that does not name the AppImage is left alone.
+        assert_eq!(without_appdir(&value("/usr/share:/usr/local/share"), appdir), None);
+        assert_eq!(without_appdir(&value("Adwaita:dark"), appdir), None);
     }
 
     #[test]
