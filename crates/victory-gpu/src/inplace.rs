@@ -1929,6 +1929,7 @@ pub(crate) mod tests {
     /// 2. What the card reads: a compute pass reading 256 MiB once from the
     ///    pool heap (the PC's memory, over the bus) and once from a buffer
     ///    of its own memory, the best of five each.
+    ///
     /// On the default adapter (the card). Run by name with --ignored
     /// --nocapture, with no game running (it commits 6.1 GiB for a moment).
     #[test]
