@@ -87,26 +87,27 @@ These are not negotiable; a pull request that breaks them cannot be merged.
 
 ## Submitting a mod
 
-The launcher's **Mods** page will list mods and install them. Until it
-does, mods are collected here, so that they are ready for it.
+Mods live on their own branch, [`mods`](https://github.com/Zetsukae/Northstar-AMD/tree/mods),
+which holds nothing else. The launcher's **Mods** page will list and
+install what that branch's `index.json` lists; until it does, mods are
+collected there so that they are ready for it.
 
-To submit one, open an issue titled `Mod: <its name>` with:
-
-- **What it does**, in a few lines, and a screenshot if it changes what
-  you see.
-- **Where to get it**: a link to a release you host yourself (your own
-  GitHub repository is best), with the version and the file's SHA-256.
-- **What it touches**: the files it adds or replaces, and the Northstar
-  version you tested it with.
-- **Its license**, and its source if it holds code.
+To submit one, open a pull request against the **`mods`** branch (not
+`development`), with your mod in a folder of its own. The branch's
+[README](https://github.com/Zetsukae/Northstar-AMD/blob/mods/README.md)
+says how a mod's folder is laid out (`mod.json`, `README.md`, `LICENSE`,
+`files/`), and `python tools/check.py` there checks it, as CI does on every
+pull request. Every mod is reviewed before it is merged.
 
 What a mod must not hold, as everything in this repository (see the
-rules above): files of the game or of any other copyrighted work, or
-anything taken from the console's system software. A mod that needs such
-files must tell the player how to make them from their own copy, and ship
-only its own work. Northstar never hosts mod files: the launcher will
-download each one from the place its author named, and check it against
-the SHA-256 given.
+rules above):
+
+- files of the game, extracted, modified or converted, or of any other
+  copyrighted work that is not yours, or anything taken from the
+  console's system software. A mod that needs the game's files must make
+  them on the player's PC from their own copy, and ship only its own work;
+- programs, DLLs, scripts that run on their own, or archives;
+- files over 25 MB, or more than 100 MB in all.
 
 ## Reporting a problem instead
 
