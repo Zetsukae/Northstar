@@ -344,3 +344,13 @@ Scripts: scratchpad `runs.py` / `diffs.py` (parse `frame-N-ops.txt`).
   gathers over screen-sized textures. Left to try: the legacy checks off
   as an upper bound (wrong where 0 meets an infinity or NaN), and less
   work (FSR Ultra Performance).
+- `VICTORY_RDNA_FLOAT=31` (`rdna::LEGACY_PLAIN`, wrong on purpose): every
+  `v_mul_legacy_f32` and the like as a plain product. Runs plainW (warm-up:
+  every shader translated again), plainA/plainB/plainA2 (standing, 4K, FSR
+  Performance): normal 20.1 fps (facing the house), plain 7.9 fps (facing
+  the lake), normal again from that same place 21.9 fps; card 97-100% busy
+  in all; the picture with plain products looked right. So the checks are
+  needed: where 0 meets an infinity the product turns into NaN, which shows
+  nowhere but makes the card's work ~2.8x (loops running to their limit,
+  most likely). The legacy checks stay; the translation of the heaviest
+  shaders is not where the frame time is: the card is.

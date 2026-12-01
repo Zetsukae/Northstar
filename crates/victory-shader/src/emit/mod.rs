@@ -265,7 +265,7 @@ pub fn rdna_float() -> u32 {
     static BITS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *BITS.get_or_init(|| {
         let value = std::env::var("VICTORY_RDNA_FLOAT").ok();
-        parse_set(value.as_deref(), rdna::ALL, rdna::ALL)
+        parse_set(value.as_deref(), rdna::ALL, rdna::ALL | rdna::LEGACY_PLAIN)
     })
 }
 
@@ -284,6 +284,11 @@ pub mod rdna {
     /// `v_fract_f32`: the host's Frc as it is.
     pub const FRACT: u32 = 8;
     pub const ALL: u32 = 15;
+    /// A measurement, wrong on purpose and never on unless asked (not in
+    /// [`ALL`]; `VICTORY_RDNA_FLOAT=31`): every `v_mul_legacy_f32` and the
+    /// like as a plain product, 0 times an infinity or no number then being
+    /// no number. The bound of what the checks [`LEGACY`] keeps cost.
+    pub const LEGACY_PLAIN: u32 = 16;
 }
 
 /// A switch's set of bits; `unset` when it is unset or unreadable. Pure, for
