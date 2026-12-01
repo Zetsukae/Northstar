@@ -194,5 +194,29 @@ commit at that moment.
   many sections the card really needs in play, still with the old layer
   working.
 
+- **2026-12-01 M1b run** (`VICTORY_POOL_HEAP=2`: sections of 256 MB
+  (`VICTORY_POOL_SECTION_MB`), each opened as a heap when the old layer
+  first makes a host copy over one of its pages, `inplace::pool_touch`
+  from `Shadow::new`). Run poolLazy, standing: the first section at the
+  first copy, then all 29 (7.1 GB) within ~15 s of the world loading: the
+  card reads pages in every part of the pool, so opening on demand opens
+  all of it. The working set reached 28.3 GB (23 GB in the same scene
+  without the switch) and a list failed to close with E_OUTOFMEMORY, as in
+  M1.
+
+## Verdict after M1/M1b (2026-12-01)
+
+The pool model is sound in itself (M0), but on a 32 GB PC it cannot be
+the memory model: a heap pins all of its section, sections cannot be
+smaller than what one opening costs in time and objects, and the title
+spreads what the card reads over the whole 6.1 GB pool. Pinning it leaves
+the driver no room (two runs out of memory). A machine with 64 GB might
+carry it; the owner's cannot, so it is not the base of the rewrite.
+
+What stays useful from M0: the translator's page directory runs on a card
+(spike 2), which keeps title memory read by address correct; and card-side
+gathers are cheap (spike 3). The switches (`VICTORY_POOL_HEAP=1|2`) stay,
+off, for a PC with more memory.
+
 Related: [[Black sand]], [[Distant trees and shadows]], [[Water scramble]],
 [[GPU heap and textures]], [[Debug switches]].

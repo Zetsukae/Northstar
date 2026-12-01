@@ -3206,6 +3206,9 @@ impl Shadow {
     }
 
     fn new(buffer: ID3D12Resource, data: *mut u8, gpu: u64, start: u64, len: u64) -> Shadow {
+        // The rewrite's pool (`VICTORY_POOL_HEAP=2`): the card reads this
+        // memory, so the pool sections behind it are opened.
+        crate::inplace::pool_touch(start, len);
         let pages = (start + len).div_ceil(PAGE as u64) - start / PAGE as u64;
         LIVE[0].fetch_add(1, Ordering::Relaxed);
         LIVE[1].fetch_add(len, Ordering::Relaxed);

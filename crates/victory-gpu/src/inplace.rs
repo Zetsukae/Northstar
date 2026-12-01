@@ -319,18 +319,64 @@ pub fn title_memory_section(section: usize, bytes: u64, committed: bool) {
         v.whole.retain(|w| w.0 != section);
         v.sections.push((section, bytes, committed));
     }
-    if committed && pool_heap() {
+    if committed && pool_heap() == 1 {
         pool_open_later(section, bytes);
     }
 }
 
-/// `VICTORY_POOL_HEAP=1` (the rewrite, M1, `notes/Rewrite.md`): the page
+/// With `VICTORY_POOL_HEAP=2`: the card is about to read `[at, at + len)`
+/// of title memory (a host copy of it is made): the pool's sections that
+/// views show there are opened as heaps, each once, on threads of their
+/// own. Nothing for memory of another kind.
+pub(crate) fn pool_touch(at: u64, len: u64) {
+    if pool_heap() != 2 {
+        return;
+    }
+    let (at, end) = (at as usize, at.saturating_add(len) as usize);
+    let wanted: Vec<(usize, u64)> = {
+        let v = views();
+        let first = v.views.range(..=at).next_back();
+        let rest = v.views.range(at.saturating_add(1)..end.max(at.saturating_add(1)));
+        let mut sections: Vec<usize> = first
+            .into_iter()
+            .chain(rest)
+            .filter(|(base, view)| **base < end && base.saturating_add(view.0) > at)
+            .map(|(_, view)| view.1)
+            .collect();
+        sections.sort_unstable();
+        sections.dedup();
+        sections
+            .into_iter()
+            .filter_map(|s| v.sections.iter().find(|x| x.0 == s && x.2).map(|x| (s, x.1)))
+            .collect()
+    };
+    if wanted.is_empty() {
+        return;
+    }
+    let mut asked = POOL_ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    for (section, bytes) in wanted {
+        if asked.insert(section) {
+            pool_open_later(section, bytes);
+        }
+    }
+}
+
+/// The sections [`pool_touch`] has had opened (or is opening).
+static POOL_ASKED: std::sync::Mutex<std::collections::BTreeSet<usize>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// `VICTORY_POOL_HEAP` (the rewrite, M1, `notes/Rewrite.md`): the page
 /// pool's committed sections (`xmem`) are opened as heaps, one buffer over
-/// each, and held for the run. Nothing reads them yet: this measures what
-/// holding the pool costs in play (opening makes a section resident).
-fn pool_heap() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_POOL_HEAP").is_some_and(|v| v == "1"))
+/// each, and held for the run: with `1` all at the start, with `2` each
+/// when the card first needs a page of it ([`pool_touch`]). Nothing reads
+/// them yet: this measures what holding the pool costs in play (opening
+/// makes a section resident). 0: off.
+fn pool_heap() -> u8 {
+    static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("VICTORY_POOL_HEAP").as_deref() {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        _ => 0,
+    })
 }
 
 /// The pool's heaps and the buffer over each, by section.
@@ -355,13 +401,21 @@ fn pool_open_later(section: usize, bytes: u64) {
             Ok((heap, buffer)) => {
                 let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
                 pool.push((section, heap, buffer));
+                let held_mb: u64 = pool
+                    .iter()
+                    .map(|p| {
+                        // SAFETY: a live buffer.
+                        unsafe { p.2.GetDesc() }.Width >> 20
+                    })
+                    .sum();
                 tracing::info!(
                     mb = bytes >> 20,
                     ms,
                     working_set_mb = format_args!("{} -> {}", before.0, after.0),
                     system_commit_mb = format_args!("{} -> {}", before.1, after.1),
                     sections_open = pool.len(),
-                    "the page pool: a committed section opened as a heap and held (VICTORY_POOL_HEAP=1)"
+                    held_mb,
+                    "the page pool: a committed section opened as a heap and held (VICTORY_POOL_HEAP)"
                 );
             }
             Err(e) => tracing::warn!(mb = bytes >> 20, error = %e, "the page pool: a section was not opened as a heap"),

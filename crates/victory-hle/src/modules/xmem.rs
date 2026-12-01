@@ -34,20 +34,37 @@ use crate::{HleModule, hle_export};
 
 const MIB: usize = 1 << 20;
 
-/// `VICTORY_POOL_HEAP=1` (the rewrite, M1, `notes/Rewrite.md`): the
-/// physical page pool is made of committed sections of at most
-/// [`POOL_SECTION_PAGES`] pages, each of which the GPU side opens as one heap
-/// (`victory_gpu::inplace`). The rest of the layer works as before: this
-/// measures what holding the pool costs.
+/// `VICTORY_POOL_HEAP` (the rewrite, M1, `notes/Rewrite.md`): the
+/// physical page pool is made of committed sections, each of which the GPU
+/// side opens as one heap (`victory_gpu::inplace`): with `1` all of them at
+/// the start, sections of 4095 MB (the most one heap takes; M0 spike 4);
+/// with `2` each when the card first needs a page of it, sections of
+/// `VICTORY_POOL_SECTION_MB` (256 unless set). The rest of the layer works
+/// as before: this measures what holding the pool costs.
 pub(crate) fn pool_heap() -> bool {
-    static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("VICTORY_POOL_HEAP").is_some_and(|v| v == "1"));
-    *ON
+    pool_heap_mode() != 0
 }
 
-/// Pages of one section of the pool with [`pool_heap`]: the card opens a
-/// section of 4095 MB at most as one heap (refused from 4096 MB on; M0
-/// spike 4).
-const POOL_SECTION_PAGES: usize = 4095 * 16;
+fn pool_heap_mode() -> u8 {
+    static MODE: LazyLock<u8> = LazyLock::new(|| match std::env::var("VICTORY_POOL_HEAP").as_deref() {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        _ => 0,
+    });
+    *MODE
+}
+
+/// Pages of one section of the pool with [`pool_heap`].
+fn pool_section_pages() -> usize {
+    static PAGES: LazyLock<usize> = LazyLock::new(|| {
+        if pool_heap_mode() == 1 {
+            return 4095 * 16;
+        }
+        let mb = std::env::var("VICTORY_POOL_SECTION_MB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(256);
+        (mb.clamp(64, 4095) * 16).max(1)
+    });
+    *PAGES
+}
 
 /// Whether the pool's sections are committed whole: under Wine (see
 /// [`XMemAllocatePhysicalPages`]) and with [`pool_heap`].
@@ -678,7 +695,7 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     // host often cannot commit (error 1450). With `VICTORY_POOL_HEAP=1`
     // (the rewrite's pool, `notes/Rewrite.md`) committed whole, and cut
     // into sections the card can open as one heap each (4095 MB at most).
-    let chunk = if pool_heap() { POOL_SECTION_PAGES } else { n };
+    let chunk = if pool_heap() { pool_section_pages() } else { n };
     let mut sections = Vec::new();
     let mut made = 0;
     while made < n {
