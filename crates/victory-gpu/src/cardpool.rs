@@ -44,7 +44,7 @@ fn sizes() -> &'static [usize] {
 /// Whether title memory of `size` bytes is to be a card pool.
 pub fn wanted(size: usize) -> bool {
     let mb = size >> 20;
-    size % (1 << 20) == 0 && sizes().contains(&mb)
+    size.is_multiple_of(1 << 20) && sizes().contains(&mb)
 }
 
 struct Pool {
