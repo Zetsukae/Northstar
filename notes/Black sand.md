@@ -218,3 +218,23 @@ targets, `frame-N-ops.txt` and `frame-N-indirect.txt`.
 Comparing 10628-10630 (from afar) with 10873-10875 (arrived) in the
 `indirect` listings shows which GPU-driven draws lose their work as the
 zone becomes near.
+
+- **2026-12-02 FOUND what runs empty:** the frame listing now carries a tile
+  census after each dispatch of the terrain cull (`draw.rs`
+  `cull_census`). The owner's captures at the shore (frames 5089-5091,
+  5441-5443, 5860-5862): **the cull itself ran 0 groups** (its indirect
+  arguments `[0, 1, 1]`, both dispatches of the frame), so no near tile
+  got a mesh group. Its arguments (32 bytes at `0x235b6200`, in the
+  title's 185 MB 32-bit region, which renderer port 1 runs in place) are
+  set in one list by `CS_InitBatchCullDispatchArgs` (op 1350), then raised
+  by `CS_Prop_BatchCull` (op 1353, 8 groups, through a UAV at table 1+8; it
+  also writes the tile records at 0x2352b380), then read by the cull's
+  `ExecuteIndirect` (op 1444). The cull's code (shaderdump): records of 16
+  bytes at table 0+16 from record `s5 + group`; word 0 & 0x1fffff is the
+  bounds buffer's heap slot, whose first dword & 0x1ffff is the meshlet
+  count. (The census read the whole records buffer from 0, other passes'
+  records included; it should start at the dispatch's base.)
+  Suspect: in place (port 1) the UAV writes and the indirect read go
+  through two placed buffers over the same memory, and the read does not
+  see the writes. Test: `VICTORY_PORT_CONSTANTS=0`.
+
