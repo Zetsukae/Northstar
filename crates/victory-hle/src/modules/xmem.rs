@@ -175,6 +175,17 @@ pub extern "system" fn XMemVirtualAlloc(
             kind |= MEM_WRITE_WATCH;
         }
     }
+    // A card pool (`VICTORY_CARD_POOL`): memory the title's CPU does not
+    // read, made in the card's memory and mapped for the CPU.
+    if constrained
+        && kind & MEM_COMMIT != 0
+        && victory_gpu::card_pool_wanted(size)
+        && let Some(at) = victory_gpu::card_pool_alloc(size, highest)
+    {
+        note_protection(asked, kind, flags, at, size);
+        super::memcensus::allocated(at, size, kind, flags, asked, constrained);
+        return at as *mut c_void;
+    }
     // SAFETY: the title's own arguments, cleaned of console bits; the
     // parameter points at `requirements`, which outlives the call.
     let at = unsafe {

@@ -98,6 +98,10 @@ mod backreads;
 #[cfg(windows)]
 mod cpureads;
 #[cfg(windows)]
+mod cardpool;
+#[cfg(windows)]
+pub use cardpool::{alloc as card_pool_alloc, wanted as card_pool_wanted};
+#[cfg(windows)]
 pub use cpureads::region as cpu_reads_region;
 #[cfg(windows)]
 mod tiles;

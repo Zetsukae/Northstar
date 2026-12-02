@@ -329,6 +329,31 @@ Reading it:
   are.
 - Only standing; a drive streams more.
 
+### Step 3, first card pool (`VICTORY_CARD_POOL=563`, `cardpool.rs`, 2026-12-02)
+
+`victory.exe` is now linked with `/HIGHENTROPYVA:NO` (`apps/victory/build.rs`;
+the PE flag checked off). The title's 563 MB coherent reservation (the
+census's `0xdd2c00000`, untouched by the CPU) is made as a GPU upload heap:
+the driver mapped it at `0xe5eb00000`, inside the title's 2^40 window, and
+the title got that address. Buffers and windows in it are buffers placed in
+the heap (the in-place path port 1 uses), so nothing is copied, tracked or
+compared there. Runs poolA (without) and poolB (with), back to back,
+standing at the house, the last 30 world seconds:
+
+| | Without | With the pool |
+|---|---|---|
+| fps | 22.1 | 22.7 |
+| ms a frame | 45.8 | 44.0 |
+| preparing | 28.9 ms | 27.3 ms |
+| copies | 9.6 ms | 8.1 ms |
+| PC memory, private | 29,976 MB | 29,307 MB |
+| the card's memory in use | 11,926 MB | 11,946 MB |
+
+The same picture in both; no crash. A small gain, as expected with the
+card ~98% busy; the point is the model: it works on this PC. Next
+candidates: the small cached GPU regions (32 and 18 MB); the 596 MB
+coherent one is touched (18%) and needs a closer look.
+
 What it should buy here: the card is ~98% busy, so less CPU work alone
 will not show in the frame rate; less of the card's time on our copies
 and compares (~15 ms in the timing run), less PC memory, and fewer
