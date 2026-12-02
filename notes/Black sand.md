@@ -312,8 +312,13 @@ zone becomes near.
   0x18c8; fade window 0x25ec, 0x25f8).
 - **2026-12-02 the batch cull's tests are not it either** (owner's drive,
   `VICTORY_KEEP_AT=28800:2a0,2c0,31c,568,9c0,a80,15d8,16d0,1760,18c8,25ec,25f8`):
-  still black; frame 3655: 54 of 117 `df4b2c77` draws at 0. (Whether the
-  switch changed that translation is not checked in the log.)
+  still black; frame 3655: 54 of 117 `df4b2c77` draws at 0. **That test
+  was wrong and proves nothing:** `KEEP_AT` makes a compare pick no lane
+  (right for a pixel shader's discard, but for a cull's `v_cmpx exec` it
+  drops every lane there), and several of those offsets are if/else
+  branches computing fade values, not culling decisions. The batch cull's
+  tests are still untested; they need reading site by site, then
+  `VICTORY_PASS_AT` (true in every lane) on the real culling compares.
 - **2026-12-02 not the depth test:** new diagnostic
   `VICTORY_DEPTH_ALWAYS=<hash prefixes>` (`pipeline/host.rs`: pipelines
   with those shaders pass every depth test). Scripted runs at the save's
