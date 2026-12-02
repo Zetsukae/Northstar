@@ -19,6 +19,7 @@ use crate::host::host;
 
 /// A stream's graphics state, owned (the title's stream lives only for the
 /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
+#[derive(Clone)]
 pub(crate) struct GraphicsState {
     pub(super) blend: D3D12_BLEND_DESC,
     pub(super) sample_mask: u32,
@@ -401,6 +402,22 @@ pub(crate) struct HostPipeline {
 }
 
 /// Logs a pipeline that gets no host pipeline, once per reason.
+/// Whether one of `shaders` is named in `VICTORY_DEPTH_ALWAYS` (hash
+/// prefixes, comma-separated; diagnostics).
+#[cfg(feature = "diagnostics")]
+fn depth_always(shaders: &[Arc<Shader>]) -> bool {
+    static LIST: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let list = LIST.get_or_init(|| {
+        std::env::var("VICTORY_DEPTH_ALWAYS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect()
+    });
+    !list.is_empty() && shaders.iter().any(|s| list.iter().any(|p| s.hash.starts_with(p.as_str())))
+}
+
 fn refuse(reason: &'static str, shaders: &[Arc<Shader>]) -> Option<HostPipeline> {
     static SEEN: std::sync::Mutex<Vec<&str>> = std::sync::Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
@@ -650,6 +667,23 @@ impl HostPipeline {
         }
         let Some(g) = g else {
             return refuse("graphics state not kept (plain description)", shaders);
+        };
+        // Diagnostics (`VICTORY_DEPTH_ALWAYS=<hash prefixes>,..`): pipelines
+        // with one of those shaders pass every depth test (writes as the
+        // title asked). For a pass that tests against a depth pre-pass made
+        // by other shaders: whether its pixels fail only because the two
+        // translations place a vertex a hair apart (`notes/Black sand.md`).
+        #[cfg(feature = "diagnostics")]
+        let always;
+        #[cfg(feature = "diagnostics")]
+        let g = if depth_always(shaders) {
+            let mut changed = g.clone();
+            changed.depth.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            tracing::info!(?shaders, "depth test made always-pass (VICTORY_DEPTH_ALWAYS)");
+            always = changed;
+            &always
+        } else {
+            g
         };
         let depth_bounds = if g.depth_bounds {
             if host.depth_bounds() {

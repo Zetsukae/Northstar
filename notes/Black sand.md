@@ -310,4 +310,20 @@ zone becomes near.
   lane at its float tests (distance window 0x2a0, 0x2c0, 0x31c, 0x568;
   planes 0x9c0, 0xa80; depth-pyramid occlusion 0x15d8, 0x16d0, 0x1760,
   0x18c8; fade window 0x25ec, 0x25f8).
+- **2026-12-02 the batch cull's tests are not it either** (owner's drive,
+  `VICTORY_KEEP_AT=28800:2a0,2c0,31c,568,9c0,a80,15d8,16d0,1760,18c8,25ec,25f8`):
+  still black; frame 3655: 54 of 117 `df4b2c77` draws at 0. (Whether the
+  switch changed that translation is not checked in the log.)
+- **2026-12-02 not the depth test:** new diagnostic
+  `VICTORY_DEPTH_ALWAYS=<hash prefixes>` (`pipeline/host.rs`: pipelines
+  with those shaders pass every depth test). Scripted runs at the save's
+  spawn on the beach (`VICTORY_KEYS` walks; captures, since the screen was
+  locked), frames 3300 and 3600 with and without
+  `VICTORY_DEPTH_ALWAYS=d9fcb8a4,43fc2af1` (both terrain colour pipelines,
+  logged as changed): **the same black ground** under the plants. So the
+  colour pass does not fail a test against the pre-pass's depth: it never
+  draws there (no geometry for those pixels).
+- The save's spawn is now on the beach with black ground in view: scripted
+  runs can test the black sand from here on, without a drive (frame 3300 is
+  in the world, standing).
 
