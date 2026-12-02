@@ -143,7 +143,7 @@ fn submit_cut(this: This, lists: &[This]) {
         0
     };
     #[cfg(feature = "diagnostics")]
-    crate::capture::op(this as usize, || {
+    crate::capture::op_now(this as usize, || {
         let named: Vec<String> = lists
             .iter()
             .map(|&l| match crate::list::host_list(l) {
@@ -224,7 +224,7 @@ fn submit_split(this: This, lists: &[This]) {
         0
     };
     #[cfg(feature = "diagnostics")]
-    crate::capture::op(this as usize, || {
+    crate::capture::op_now(this as usize, || {
         let named: Vec<String> = lists
             .iter()
             .map(|&l| match crate::list::host_list(l) {
@@ -358,7 +358,7 @@ pub(crate) fn release_held(all: bool) {
                     }
                     Held::Run(lists, order) => {
                         #[cfg(feature = "diagnostics")]
-                        crate::capture::op(q, || {
+                        crate::capture::op_now(q, || {
                             format!(
                                 "RUN held submission of {} lists (forced {all})",
                                 order.len()
@@ -576,6 +576,14 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
     if let Some(host) = crate::host::host() {
         // SAFETY: the title passes `count` lists.
         let lists = unsafe { std::slice::from_raw_parts(lists, count as usize) };
+        // The frame listing: what the lists recorded goes under this frame.
+        #[cfg(feature = "diagnostics")]
+        crate::capture::submitted(
+            lists
+                .iter()
+                .filter_map(|&l| crate::list::host_list(l))
+                .map(|h| std::ptr::from_ref(h) as usize),
+        );
         if behind::on() && !this.is_null() {
             behind::submit(this, lists);
             return;
@@ -611,7 +619,7 @@ extern "system" fn execute(this: This, count: u32, lists: *const This) {
         // Diagnostics: the order submissions are made in, next to the
         // commands of the frame's `ops` file (which are in recording order).
         #[cfg(feature = "diagnostics")]
-        crate::capture::op(this as usize, || {
+        crate::capture::op_now(this as usize, || {
             let kind = (!this.is_null()).then(|| queue(this).kind);
             // The lists as the frame's other lines name them (their host sides).
             let named: Vec<String> = lists
@@ -772,7 +780,7 @@ extern "system" fn wait(this: This, fence: This, value: u64) -> HRESULT {
             }
         }
         #[cfg(feature = "diagnostics")]
-        crate::capture::op(this as usize, || format!("WAIT queue kind {} for fence {fence:?} value {value} (now {now})", queue(this).kind));
+        crate::capture::op_now(this as usize, || format!("WAIT queue kind {} for fence {fence:?} value {value} (now {now})", queue(this).kind));
         if behind::on() && waits() {
             behind::wait(this, fence, value);
             return S_OK;

@@ -448,8 +448,9 @@ enum Job {
     /// they run in.
     Run(usize, Vec<crate::list::Detached>, Vec<usize>),
     /// A submission whose lists are being translated ([`crate::list::thin`]):
-    /// the parts of it are known when they are.
-    Lists(usize, Recordings),
+    /// the parts of it are known when they are. Then the frame the title
+    /// submitted it in (for the frame listing).
+    Lists(usize, Recordings, u64),
     /// Parts taken along with a submission ([`crate::host::joins`]): where they
     /// begin in the order, and the signals given behind them.
     Joined(usize, Vec<crate::list::Detached>, Vec<usize>, Vec<usize>, Vec<(usize, u64)>),
@@ -481,7 +482,7 @@ impl Work for Job {
         match self {
             &Job::Wait(fence, value) => Some(Ask::Wait(fence, value)),
             Job::Value(wait) => Some(Ask::Value(*wait)),
-            Job::Lists(_, lists) => Some(Ask::Lists(lists.clone())),
+            Job::Lists(_, lists, _) => Some(Ask::Lists(lists.clone())),
             _ => None,
         }
     }
@@ -491,10 +492,19 @@ impl Work for Job {
     }
 
     fn unfold(self) -> Vec<Self> {
-        let Job::Lists(queue, recordings) = self else {
+        let Job::Lists(queue, recordings, frame) = self else {
             return vec![self];
         };
         let lists: Vec<This> = recordings.iter().map(|r| r.back()).collect();
+        // The frame listing: what our threads translated goes under the
+        // frame the title submitted it in.
+        #[cfg(feature = "diagnostics")]
+        crate::capture::submitted_in(
+            frame,
+            lists.iter().filter_map(|&l| crate::list::host_list(l)).map(|h| std::ptr::from_ref(h) as usize),
+        );
+        #[cfg(not(feature = "diagnostics"))]
+        let _ = frame;
         let jobs = jobs_of(queue as This, &lists);
         // It stood for one submission not begun.
         let runs = jobs.iter().filter(|j| j.runs()).count() as u64;
@@ -632,7 +642,7 @@ impl Work for Job {
             Job::Run(queue, lists, order) => {
                 let _ = queue;
                 #[cfg(feature = "diagnostics")]
-                crate::capture::op(queue, || format!("RUN submission of {} lists (its thread's)", order.len()));
+                crate::capture::op_now(queue, || format!("RUN submission of {} lists (its thread's)", order.len()));
                 match crate::host::host() {
                     Some(host) => host.execute_late(lists, order),
                     None => drop(lists),
@@ -642,7 +652,7 @@ impl Work for Job {
             Job::Joined(queue, lists, order, parts, signals) => {
                 let _ = queue;
                 #[cfg(feature = "diagnostics")]
-                crate::capture::op(queue, || {
+                crate::capture::op_now(queue, || {
                     format!("RUN {} parts of submissions in one, {} lists (its thread's)", 1 + parts.len(), order.len())
                 });
                 match crate::host::host() {
@@ -832,7 +842,7 @@ pub(super) fn submit(this: This, lists: &[This]) {
         let before = QUEUED.fetch_add(1, Relaxed);
         STATS[DEPTH].fetch_add(before, Relaxed);
         STATS[DEEPEST].fetch_max(before + 1, Relaxed);
-        LANE.push(queue, [Job::Lists(queue, recordings)]);
+        LANE.push(queue, [Job::Lists(queue, recordings, super::presented() + 1)]);
         room(before + 1);
         return;
     }
@@ -863,7 +873,7 @@ fn jobs_of(this: This, lists: &[This]) -> Vec<Job> {
     // `super::submit_cut` runs them; the rest part by part.
     let first = lists.iter().position(|&l| crate::list::cut_list(l)).unwrap_or(lists.len());
     #[cfg(feature = "diagnostics")]
-    crate::capture::op(queue, || {
+    crate::capture::op_now(queue, || {
         let named: Vec<String> = lists
             .iter()
             .map(|&l| match crate::list::host_list(l) {

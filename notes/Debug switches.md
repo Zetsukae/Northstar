@@ -10,7 +10,7 @@ started from a script that sets them (copy the launcher's settings).
 | Switch | Effect |
 |--------|--------|
 | F9 in game | saves the next three frames to `%LOCALAPPDATA%\victory\captures` |
-| `VICTORY_CAPTURE=<dir>` | saves presented frames (powers of two, or `VICTORY_CAPTURE_FRAMES=a,b`); the folder must exist |
+| `VICTORY_CAPTURE=<dir>` | saves presented frames (powers of two, or `VICTORY_CAPTURE_FRAMES=a,b`); the folder must exist. A listed frame's `ops` file has each list it submitted, whenever recorded or translated (since 2026-12-02; before, most lists were missing) |
 | `VICTORY_DUMP_TARGETS=1` | also every render target of those frames |
 | `VICTORY_LIST_SLOTS` | slot lines (`~slot`) in `frame-N-ops.txt` for those pixel shaders (the terrain's are always listed) |
 

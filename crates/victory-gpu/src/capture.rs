@@ -93,13 +93,39 @@ pub(crate) fn listed(n: u64) -> bool {
 
 /// With a capture folder, for the frames [`listed`]: `what` is added to
 /// the frame's `frame-<n>-ops.txt`, one line per draw, dispatch, copy or
-/// drop in the order recorded (the title records on several threads, so
-/// lines of different lists interleave; each names its list). The file
-/// says which pass writes which target, to find the pass whose output
-/// stays empty.
+/// drop. The file says which pass writes which target, to find the pass
+/// whose output stays empty.
+///
+/// `list` names the host list the line was recorded into. The title
+/// records a list up to a frame or two before the frame that submits it,
+/// and with `VICTORY_THIN=1` our threads translate it after (a frame or
+/// two late): a list's lines are kept until it is submitted
+/// ([`submitted`], [`submitted_in`]) and written then, together, under the
+/// frame the title submitted it in. (Filed under the frame they were made
+/// in, as before, most lists were missing from the frame that ran them:
+/// frames with the ground on screen listed none of its draws.) Lines of
+/// no list (`list` 0) are written at once, under the frame they are made in.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn op(list: usize, what: impl FnOnce() -> String) {
-    use std::io::Write;
+    let frame = crate::queue::presented() + 1;
+    if list != 0 && near(frame).is_some() && folder().is_some() {
+        let what = what();
+        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = pending.entry(list).or_insert_with(|| (frame, Vec::new()));
+        // Lines left from a recording never submitted.
+        if kept.0 + STALE < frame {
+            *kept = (frame, Vec::new());
+        }
+        kept.1.push(what);
+        return;
+    }
+    op_now(list, what);
+}
+
+/// As [`op`], for a line written at once under the frame being built:
+/// submissions, waits and runs of queues (`list` names the queue).
+#[cfg(feature = "diagnostics")]
+pub(crate) fn op_now(list: usize, what: impl FnOnce() -> String) {
     let frame = crate::queue::presented() + 1;
     if !listed(frame) {
         // Before the world: the last lines are kept, and written out when
@@ -130,21 +156,95 @@ pub(crate) fn op(list: usize, what: impl FnOnce() -> String) {
         }
         return;
     }
+    let what = what();
+    write_lines(frame, [format!("list {list:#x} {what}")]);
+}
+
+/// The title is about to run the host lists `lists` (their addresses, as
+/// [`op`] names them): their lines kept so far go to the listing of the
+/// frame being built, if it is listed, behind a line saying from which
+/// frame on each was recorded.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn submitted(lists: impl IntoIterator<Item = usize>) {
+    submitted_in(crate::queue::presented() + 1, lists);
+}
+
+/// As [`submitted`], for lists the title submitted in `frame`.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn submitted_in(frame: u64, lists: impl IntoIterator<Item = usize>) {
+    let now = crate::queue::presented() + 1;
+    let taken: Vec<(usize, u64, Vec<String>)> = {
+        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.is_empty() {
+            return;
+        }
+        let taken = lists
+            .into_iter()
+            .filter_map(|l| pending.remove(&l).map(|(from, lines)| (l, from, lines)))
+            .collect();
+        pending.retain(|_, kept| kept.0 + STALE >= now);
+        taken
+    };
+    if !listed(frame) {
+        return;
+    }
+    for (list, from, lines) in taken {
+        let head = format!("list {list:#x} LIST recorded from frame {from}, submitted in frame {frame}: {} lines", lines.len());
+        write_lines(frame, std::iter::once(head).chain(lines.into_iter().map(|l| format!("list {list:#x} {l}"))));
+    }
+}
+
+/// How many frames before a listed frame a list may be recorded and still
+/// be submitted in it, and how many after our threads may still translate
+/// it.
+#[cfg(feature = "diagnostics")]
+const AHEAD: u64 = 2;
+#[cfg(feature = "diagnostics")]
+const BEHIND: u64 = 2;
+/// Kept lines older than this many frames belong to a recording that was
+/// never submitted.
+#[cfg(feature = "diagnostics")]
+const STALE: u64 = 8;
+
+/// The listed frame that a list recorded or translated while `frame` is
+/// built may be submitted in, if any (the earliest).
+#[cfg(feature = "diagnostics")]
+fn near(frame: u64) -> Option<u64> {
+    (frame.saturating_sub(BEHIND)..=frame + AHEAD).find(|&f| listed(f))
+}
+
+/// The lines of host lists recorded near a listed frame and not yet
+/// submitted: by list, the frame their recording started in and the lines.
+#[cfg(feature = "diagnostics")]
+static PENDING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<usize, (u64, Vec<String>)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Adds `lines` to `frame-<frame>-ops.txt`, numbered. The files of
+/// several frames stay open at once: lines of one frame still arrive
+/// while the next is built (made anew for the frame's first line).
+#[cfg(feature = "diagnostics")]
+fn write_lines(frame: u64, lines: impl IntoIterator<Item = String>) {
+    use std::io::Write;
     let Some(folder) = folder() else {
         return;
     };
-    static FILE: std::sync::Mutex<Option<(u64, u64, std::fs::File)>> = std::sync::Mutex::new(None);
-    let what = what();
-    let mut file = FILE.lock().unwrap_or_else(|e| e.into_inner());
-    if file.as_ref().is_none_or(|f| f.0 != frame) {
-        let Ok(made) = std::fs::File::create(folder.join(format!("frame-{frame}-ops.txt"))) else {
-            return;
-        };
-        *file = Some((frame, 0, made));
-    }
-    if let Some((_, n, f)) = file.as_mut() {
+    static FILES: std::sync::Mutex<Vec<(u64, u64, std::fs::File)>> = std::sync::Mutex::new(Vec::new());
+    let mut files = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    files.retain(|f| f.0 + STALE >= frame);
+    let at = match files.iter().position(|f| f.0 == frame) {
+        Some(at) => at,
+        None => {
+            let Ok(made) = std::fs::File::create(folder.join(format!("frame-{frame}-ops.txt"))) else {
+                return;
+            };
+            files.push((frame, 0, made));
+            files.len() - 1
+        }
+    };
+    let (_, n, file) = &mut files[at];
+    for line in lines {
         *n += 1;
-        let _ = writeln!(f, "{n} list {list:#x} {what}");
+        let _ = writeln!(file, "{n} {line}");
     }
 }
 
@@ -396,7 +496,7 @@ static RECORDS: std::sync::Mutex<Vec<(u64, ID3D12Resource, Vec<String>)>> = std:
 
 /// The records one captured frame keeps; later ones are left out.
 #[cfg(feature = "diagnostics")]
-const RECORD_SLOTS: u64 = 8192;
+const RECORD_SLOTS: u64 = 32768;
 
 /// For a frame being listed ([`listed`]): records into `list` a copy of the
 /// first four words of the indirect record at `at` of `args` (in the
@@ -412,8 +512,10 @@ pub(crate) fn note_record(
     words: u32,
     what: impl FnOnce() -> String,
 ) {
-    let frame = crate::queue::presented() + 1;
-    if !listed(frame) || folder().is_none() {
+    let recorded = crate::queue::presented() + 1;
+    // Under the listed frame the list may be submitted in (see [`op`]).
+    let Some(frame) = near(recorded) else { return };
+    if folder().is_none() {
         return;
     }
     let Some(host) = crate::host::host() else { return };
@@ -456,7 +558,8 @@ pub(crate) fn note_record(
         list.CopyBufferRegion(&*buffer, slot * 16, args, at, u64::from(words.min(4)) * 4);
         list.ResourceBarrier(&[crate::host::transition(args, copy, indirect)]);
     }
-    texts.push(what());
+    let what = what();
+    texts.push(if recorded == frame { what } else { format!("{what} (recorded in frame {recorded})") });
 }
 
 /// Writes the records [`note_record`] kept for `frame` (every submission
@@ -487,8 +590,15 @@ fn dump_records(frame: u64) {
             }
             buffer.Unmap(0, None);
         }
+        // Kept: lists translated late (`VICTORY_THIN=1`) may still copy
+        // into it; freed under them, the device was removed.
+        KEPT.lock().unwrap_or_else(|e| e.into_inner()).push(buffer);
     }
 }
+
+/// Read-back buffers of frames written out (one per listed frame).
+#[cfg(feature = "diagnostics")]
+static KEPT: std::sync::Mutex<Vec<ID3D12Resource>> = std::sync::Mutex::new(Vec::new());
 
 /// With `VICTORY_DUMP_TARGETS` set: title textures the frames listed in
 /// `VICTORY_CAPTURE_FRAMES` render to or write, in first-use order, saved

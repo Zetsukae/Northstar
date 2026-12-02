@@ -345,3 +345,34 @@ zone becomes near.
   operations). Making the listing whole is what the next step needs: then
   the writer of those counts, and what it read, can be found.
 
+- **2026-12-02 the frame listing is whole now** (`capture.rs`). It was
+  partial because each line went under the frame being built when it was
+  made. The title records lists a frame or two early, and with
+  `VICTORY_THIN=1` our threads translate them a frame or two late, so most
+  lists landed in frames nobody listed. Now a list's lines are kept until
+  it is submitted (`capture::submitted`, and `submitted_in` where the
+  submission line unfolds translated recordings) and written then, under
+  the frame the title submitted it in, behind a `LIST recorded from frame
+  N, submitted in frame M` line. Queue lines (`SUBMIT`, `RUN`, `WAIT`) use
+  `op_now`. Indirect records take the nearest listed frame and say
+  `(recorded in frame N)` when it differs; their read-back buffers stay
+  alive once written out (freeing them under lists translated late
+  removed the device). Frame 3300 of the beach run: 17 MB of lines, against
+  2.9 MB before.
+- **2026-12-02 who writes the near terrain counts** (run L2, beach spawn,
+  frame 3300): the near variant `a6a6702e` ran **0 of 48** draws (38 at
+  `[0,1,1]`), the far one `df4b2c77` 228 of 502. Their indirect arguments
+  (e.g. 0x2669e130) lie in one buffer (0x2669c000, 14,560 words) that only
+  two passes write: `CS_PackInstances` (`c1488f48`, clears/sets up) and
+  `CS_BatchCullBatchCSMeshlets` (`4fb41636`, 707 groups). The meshlet cull
+  adds 1 to `args[draw]` for each record it keeps, where the draw index
+  comes from the record itself (`(w1 >> 22) | (w2 >> 24) << 10`); a draw
+  whose lookup entry (s0+0, 0x23573e00) is -1 is counted with no test at
+  all. So a draw that never counts is a draw **no record names**: the
+  records (s0+16, 0x234ebe00, 2 MB) are written by `CS_Prop_BatchCull`,
+  `CS_Prop_BatchNoCull`, `CS_Tree_BatchCull` and
+  `CS_Tree_BatchCull_ImposterOnly`, which pick the level of detail per
+  batch. Next: how `CS_Prop_BatchCull` picks the level (distance against
+  thresholds in its constants: camera position, screen scale): if it never
+  picks the nearest level, that is the black ground, and maybe also the
+  near trees that come and go.
