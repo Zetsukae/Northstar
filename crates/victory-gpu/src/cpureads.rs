@@ -79,7 +79,7 @@ fn start() {
                 std::thread::sleep(std::time::Duration::from_secs(1));
                 look(&picked);
                 seconds += 1;
-                if seconds % 60 == 0 {
+                if seconds.is_multiple_of(60) {
                     line();
                 }
             }
