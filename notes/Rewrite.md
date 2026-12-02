@@ -372,6 +372,32 @@ holds 768 MB below 4 GiB from its first moment and gives it back at the
 title's first request for 32-bit memory (`xmem::hold_low_space`); held at
 `0x20000000`.
 
+### The 596 MB coherent region: read by the CPU (run cpureads5, 2026-12-02)
+
+The probe now keeps each sampled page's bytes when it picks it and
+compares them when the page came back: changed is a write, unchanged a
+read (or a write of the same values). Shares of sampled pages a second:
+
+| Region | Touched | Bytes changed | Unchanged (read) |
+|---|---|---|---|
+| Coherent 596 MB | 20.3% | 10.9% | **9.4%** |
+| Coherent 1,172 MB | 19.1% | 6.1% | 13.0% |
+| Coherent 563 MB, 32 MB, 18 MB (the pools' regions) | 0% | 0% | 0% |
+| Write-combined buffers 2,199 MB | 1.5% | 0.9% | 0.6% |
+| Write-combined pool 3,378 MB | 1.2% | 0.7% | 0.6% |
+| 32-bit reservation 185 MB | 30.7% | 20.0% | 10.7% |
+
+The 596 MB region is "onion" memory, made for the CPU to read the GPU's
+results, and it does: ~9% of its pages a second. It stays in PC memory.
+(Since this version the write-watch column reads 79-100% written, untouched
+pages included: reading a page for the compare seems to set its bit. Only
+the compare is to be read now.)
+
+So the card pools stand at 563 + 32 + 18 MB. What is left of route 2 is
+the regions the CPU reads in part (the write-combined pool and buffers):
+a mirror on the card with one sweep per submission, as SandBar does for
+its pool, not a heap.
+
 What it should buy here: the card is ~98% busy, so less CPU work alone
 will not show in the frame rate; less of the card's time on our copies
 and compares (~15 ms in the timing run), less PC memory, and fewer

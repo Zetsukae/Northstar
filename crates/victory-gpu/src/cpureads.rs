@@ -33,8 +33,10 @@ struct Region {
     size: usize,
     what: String,
     /// Sampled; came back (touched); of the pages whose writes are watched:
-    /// sampled, touched, written.
-    counts: [u64; 5],
+    /// sampled, touched, written; of the touched pages, those whose bytes
+    /// changed in the second and those whose bytes did not (a read, or a
+    /// write of the same values).
+    counts: [u64; 7],
 }
 
 static REGIONS: Mutex<Vec<Region>> = Mutex::new(Vec::new());
@@ -54,7 +56,7 @@ pub fn region(base: usize, size: usize, what: String) {
         if r.iter().any(|x| x.base == base) {
             return;
         }
-        r.push(Region { base, size, what, counts: [0; 5] });
+        r.push(Region { base, size, what, counts: [0; 7] });
     }
     start();
 }
@@ -94,8 +96,9 @@ fn next(seed: &mut u64) -> u64 {
     *seed
 }
 
-/// A sampled page: its address, its region, whether its writes are watched.
-type Picked = Vec<(usize, usize, bool)>;
+/// A sampled page: its address, its region, whether its writes are watched,
+/// its bytes when picked.
+type Picked = Vec<(usize, usize, bool, Box<[u8; PAGE]>)>;
 
 fn pick(seed: &mut u64) -> Picked {
     use windows_sys::Win32::System::Memory::{
@@ -126,11 +129,17 @@ fn pick(seed: &mut u64) -> Picked {
             // SAFETY: a query of our own process into a buffer of one entry.
             let watched = unsafe { GetWriteWatch(0, at as *const _, PAGE, found.as_mut_ptr().cast(), &mut count, &mut granularity) } == 0
                 && count == 0;
+            // Its bytes now, read before it leaves the working set (the
+            // read brings it in).
+            let mut bytes = Box::new([0u8; PAGE]);
+            if !crate::host::read_into(at as *const u8, &mut bytes[..]) {
+                continue;
+            }
             // Out of the working set (the call "fails" on an unlocked page and
             // removes it all the same).
             // SAFETY: a committed page of ours.
             unsafe { VirtualUnlock(at as *const _, PAGE) };
-            picked.push((at, index, watched));
+            picked.push((at, index, watched, bytes));
             got += 1;
         }
     }
@@ -147,7 +156,7 @@ fn look(picked: &Picked) {
     let mut infos: Vec<PSAPI_WORKING_SET_EX_INFORMATION> = picked
         .iter()
         // SAFETY: a plain union of flags, zero is a valid value.
-        .map(|&(at, _, _)| PSAPI_WORKING_SET_EX_INFORMATION { VirtualAddress: at as *mut _, VirtualAttributes: unsafe { std::mem::zeroed() } })
+        .map(|&(at, _, _, _)| PSAPI_WORKING_SET_EX_INFORMATION { VirtualAddress: at as *mut _, VirtualAttributes: unsafe { std::mem::zeroed() } })
         .collect();
     // SAFETY: a query of our own process into a buffer of its size.
     let ok = unsafe {
@@ -161,12 +170,22 @@ fn look(picked: &Picked) {
         return;
     }
     let mut r = regions();
-    for (&(at, index, watched), info) in picked.iter().zip(&infos) {
+    let mut now = Box::new([0u8; PAGE]);
+    for ((at, index, watched, then), info) in picked.iter().zip(&infos) {
+        let (at, index, watched) = (*at, *index, *watched);
         // SAFETY: the union's flags word.
         let touched = unsafe { info.VirtualAttributes.Flags } & 1 != 0;
         let c = &mut r[index].counts;
         c[0] += 1;
         c[1] += u64::from(touched);
+        // (Read after the working set was asked: this read brings it in.)
+        if touched && crate::host::read_into(at as *const u8, &mut now[..]) {
+            if now[..] == then[..] {
+                c[6] += 1;
+            } else {
+                c[5] += 1;
+            }
+        }
         if watched {
             let mut found = [0usize; 1];
             let (mut count, mut granularity) = (1usize, 0u32);
@@ -189,7 +208,7 @@ fn line() {
         list.sort_by_key(|x| std::cmp::Reverse(x.size));
         list.iter()
             .map(|x| {
-                let [sampled, touched, watched, w_touched, written] = x.counts;
+                let [sampled, touched, watched, w_touched, written, changed, same] = x.counts;
                 let pct = |n: u64, of: u64| if of == 0 { 0.0 } else { 100.0 * n as f64 / of as f64 };
                 let reads = if watched == 0 {
                     "writes not watched".to_string()
@@ -201,11 +220,13 @@ fn line() {
                     )
                 };
                 format!(
-                    "  {:#x}+{} MB ({}): {sampled} pages sampled, touched within a second {:.1}%; {reads}",
+                    "  {:#x}+{} MB ({}): {sampled} pages sampled, touched within a second {:.1}% (bytes changed {:.1}%,                      unchanged: read {:.1}%); {reads}",
                     x.base,
                     x.size >> 20,
                     x.what,
-                    pct(touched, sampled)
+                    pct(touched, sampled),
+                    pct(changed, sampled),
+                    pct(same, sampled)
                 )
             })
             .collect()
