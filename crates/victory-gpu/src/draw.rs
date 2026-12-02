@@ -3103,8 +3103,110 @@ impl State {
             }
         }
         let _ = write!(text, " tables {:?}", self.reads(compute));
+        if compute && p.stages.iter().any(|s| s.shader.hash.starts_with(TERRAIN_CULL)) {
+            text.push_str(&self.cull_census());
+        }
         if !compute && !list_slots().is_empty() {
             text.push_str(&self.slots_text());
+        }
+        text
+    }
+
+    /// For the frame listing, after a dispatch of the terrain's meshlet cull
+    /// ([`TERRAIN_CULL`], `notes/Black sand.md`): its tile records and, for
+    /// each, the meshlet count (the first dword of the tile's bounds buffer,
+    /// a buffer picked from the heap by the record) in title memory and in
+    /// the host copy the card reads. A tile whose count is 0 is drawn with
+    /// no mesh groups: the black sand's near tiles.
+    ///
+    /// The records (from the cull's code): 16 bytes each in the buffer at
+    /// table 0, dword 16; word 0 & 0x1fffff is the bounds buffer's heap
+    /// slot, word 1 & 0x1fffff the instance's, and the draw is
+    /// `(word 2 >> 24) << 10 | word 1 >> 22`.
+    #[cfg(feature = "diagnostics")]
+    fn cull_census(&self) -> String {
+        use std::fmt::Write;
+        const MOST: usize = 4096;
+        let Some(heap) = self
+            .heaps
+            .iter()
+            .filter(|&&h| h != 0)
+            .map(|&h| crate::descriptor::heap(h as This))
+            .find(|h| !h.samplers())
+        else {
+            return "
+    ~cull no view heap".into();
+        };
+        let Some(Root::Table(table)) = self.roots_ref(true).first() else {
+            return "
+    ~cull no table 0".into();
+        };
+        let Some(view) = crate::descriptor::view(table + 16 * 4) else {
+            return "
+    ~cull no view at table 0, dword 16".into();
+        };
+        let Some((records_at, records_len)) = crate::descriptor::host::buffer_range(&view) else {
+            return format!("
+    ~cull the records' view is no buffer: {}", view_state(Some(&view)));
+        };
+        let n = (records_len as usize / 16).min(MOST);
+        let mut bytes = vec![0u8; n * 16];
+        if !crate::host::read_into(records_at as *const u8, &mut bytes) {
+            return format!("
+    ~cull records at {records_at:#x} unreadable");
+        }
+        let mut text = String::new();
+        let (mut zero_title, mut zero_host, mut differ, mut no_view, mut read) = (0, 0, 0, 0, 0);
+        let mut lines = Vec::new();
+        for (i, r) in bytes.chunks_exact(16).enumerate() {
+            let w = |k: usize| u32::from_le_bytes(r[4 * k..4 * k + 4].try_into().unwrap());
+            if w(0) == 0 && w(1) == 0 && w(2) == 0 && w(3) == 0 {
+                continue;
+            }
+            let slot = w(0) & 0x1f_ffff;
+            let draw = (w(2) >> 24) << 10 | w(1) >> 22;
+            let bounds = heap.handle(slot).and_then(crate::descriptor::view);
+            let Some((at, len)) = bounds.as_ref().and_then(crate::descriptor::host::buffer_range) else {
+                no_view += 1;
+                if lines.len() < 48 {
+                    lines.push(format!("
+    ~cull tile {i} draw {draw} slot {slot}: no buffer view ({})", view_state(bounds.as_ref())));
+                }
+                continue;
+            };
+            read += 1;
+            let mut title = [0u8; 4];
+            let title_ok = crate::host::read_into(at as *const u8, &mut title);
+            let mut host = [0u8; 4];
+            let shadow = crate::shadow::find(at, 4);
+            let host_ok = shadow.as_ref().is_some_and(|s| s.host_bytes(at, &mut host));
+            let (t, h) = (u32::from_le_bytes(title), u32::from_le_bytes(host));
+            zero_title += u32::from(title_ok && t == 0);
+            zero_host += u32::from(host_ok && h == 0);
+            differ += u32::from(title_ok && host_ok && t != h);
+            if (title_ok && t == 0) || (host_ok && h == 0) || (title_ok && host_ok && t != h) {
+                if lines.len() < 48 {
+                    lines.push(format!(
+                        "
+    ~cull tile {i} draw {draw} slot {slot}: bounds {at:#x}+{len:#x} count title={} host={} (copy {})",
+                        if title_ok { t.to_string() } else { "?".into() },
+                        if host_ok { h.to_string() } else { "?".into() },
+                        match &shadow {
+                            Some(s) if s.in_place() => "in place".to_string(),
+                            Some(s) => format!("{:#x}+{:#x}", s.span().0, s.span().1),
+                            None => "none".to_string(),
+                        }
+                    ));
+                }
+            }
+        }
+        let _ = write!(
+            text,
+            "
+    ~cull records at {records_at:#x}: {read} tiles read, count 0 in title memory {zero_title}, 0 in the host copy {zero_host},              the two differ {differ}, no buffer view {no_view}"
+        );
+        for l in lines {
+            text.push_str(&l);
         }
         text
     }
@@ -4544,6 +4646,12 @@ fn readable(list: &HostList, kind: ResourceType, view: &View) {
 }
 
 /// The pixel shaders whose draws get their slots listed
+/// The terrain's meshlet cull (`CS_BatchCullBatchCSMeshlets`), whose
+/// dispatches the frame listing follows with a tile census
+/// ([`State::cull_census`]).
+#[cfg(feature = "diagnostics")]
+const TERRAIN_CULL: &str = "4fb41636";
+
 /// ([`State::slots_text`]): `VICTORY_LIST_SLOTS`, hash prefixes separated
 /// by commas, and the terrain's.
 #[cfg(feature = "diagnostics")]

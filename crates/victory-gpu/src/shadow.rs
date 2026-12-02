@@ -3133,6 +3133,20 @@ unsafe impl Sync for Shadow {}
 
 impl Shadow {
     /// The host GPU address of a title address inside the buffer.
+    /// Diagnostics: the bytes this copy's CPU side holds at `address`
+    /// (what was last sent up for the card), if it holds them and is not in
+    /// place (then the card reads title memory itself).
+    #[cfg(feature = "diagnostics")]
+    pub(crate) fn host_bytes(&self, address: u64, out: &mut [u8]) -> bool {
+        if self.place.is_some() || address < self.start || address + out.len() as u64 > self.start + self.len {
+            return false;
+        }
+        // SAFETY: inside the copy's mapping (checked above).
+        let from = unsafe { std::slice::from_raw_parts(self.data.add((address - self.start) as usize).cast_const(), out.len()) };
+        out.copy_from_slice(from);
+        true
+    }
+
     pub(crate) fn gpu(&self, address: u64) -> u64 {
         self.gpu + (address - self.start)
     }
