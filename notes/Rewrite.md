@@ -263,6 +263,31 @@ to place heaps low.
 4. **Land in place** for cached read-back memory.
 5. **Arena by notices**, then the **pool mirror**.
 
+### Census of our runs (`VICTORY_MEMORY_CENSUS=1`, run census, 2026-12-02)
+
+`modules/memcensus.rs`: every reservation, the commits in it and the
+64 KiB pages mapped into it now, with the protection the title asked for
+(the GDK's names). Standing in the world, after 4 minutes:
+
+| Region | Size | Protection (the title's) | Now |
+|---|---|---|---|
+| CPU view of the physical pages, `0x1_0000_0000` | 24 GB reserved | CPU rw cached, no GPU (0x4), mappable | 2,018 MB mapped (365k mapping calls) |
+| GPU arena, `0x7_0000_0000` | 24 GB reserved | no access (0x801), graphics | 2,989 MB mapped (345k calls): the GPU's page mappings |
+| Page pool, `0xe1c800000` | 6,236 MB | CPU rw cached, GPU rw, non-coherent (0x2004), mappable | all mapped, in 2 calls |
+| Write-combined pool, `0xfa6400000` | 3,378 MB | CPU rw **write-combined**, GPU rw (0x2404), mappable | all mapped (108k calls: streaming) |
+| Write-combined buffers, `0xd49400000` | 2,199 MB | CPU rw **write-combined**, GPU rw (0x2404), committed | |
+| Coherent ("onion"), three reservations | 1,172 + 596 + 563 MB | CPU rw cached, GPU rw **coherent** (0x22004) | |
+| 32-bit reservation, `0x91f0000` | 185 MB | reserved; its pages mapped in 10 calls | in place already (renderer port 1) |
+| Small: cached GPU rw 32 + 19 MB, CPU-only 20 + 13 MB, a 64 KiB write-combined GPU-uncached block (fences) | | | |
+
+Reading it for route 2: write-combined memory is what the GDK says the
+CPU writes and does not read: 5.6 GB of it here (the 3.4 GB pool and
+2.2 GB of buffers), against SandBar's 47 MiB in GPU upload heaps. Their
+finding that the title's CPU reads its write-combined pool a lot (its
+streaming thread ran six times longer from the card's memory) says the
+GDK's word is not enough: the next step measures which of these regions
+the title's CPU actually reads, before any is placed on the card.
+
 What it should buy here: the card is ~98% busy, so less CPU work alone
 will not show in the frame rate; less of the card's time on our copies
 and compares (~15 ms in the timing run), less PC memory, and fewer
