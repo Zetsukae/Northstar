@@ -472,6 +472,31 @@ zone becomes near.
   looks the same as before. So `df4b2c77` (and its near part `a6a6702e`)
   are the plants on the ground; the findings above about "ground draws"
   are about them. The sand itself is some other draw, not found yet.
-- Next: find the sand's own draw. Skip pipelines in turn (or by halves of
-  the frame's mesh/vertex draws over the beach) until the black band
-  changes; then trace that draw's inputs.
+- **2026-12-02 hunting the sand's own draw** (beach spawn, frame 3300,
+  `VICTORY_SKIP_PIPELINES`; screenshots need the screen unlocked, else use
+  `VICTORY_CAPTURE` pictures; the time of day differs between runs, so
+  compare the sand, not the overall light). Skipped, and the grey sand by
+  the water plus the black area under the grass stay as they were:
+  - `df4b2c77` + `a6a6702e` (the grass: only the grass goes);
+  - the other G-buffer mesh pipelines with the same three targets
+    (`c89489af`, `adc5c689`, `89a62261`, `63083c77`, `ab86c58d`,
+    `4d13d75c`: the big tree and the mossy rocks go);
+  - the compute passes that write albedo/normals through UAVs
+    (`565cc0b3`, full screen from depth; the `54bcc847` family of 8
+    indirect passes; `e4a9f58e`, `c4183d3c`);
+  - the 10 active deferred-material draws at the end of the frame (a
+    triangle instanced over screen tiles, `[3, tiles, 0, 0]` at
+    `0xd9991f100..`; they test the main depth and write albedo/normals
+    through UAVs): `167501e8`, `11ecd5ec`, `82461328`, `78e920c1`,
+    `2b9a4af6`, `643bfd75`, `a2907e24`, `228f9647`, `cadace78`,
+    `12266b88`.
+  Not drawn by a `ff2afa5e`-style pass either (no targets, a pixel shader:
+  that is the shadow map, 1024x4096).
+- Next (stopped mid-way): bisect the **depth-only** pipelines drawing into
+  the main depth (`0x3d91fe30`), to find the draw that lays the black
+  area's depth (skipped, the area turns see-through); then its colour
+  twin. Groups ready: `3ce73e45` (54 draws); `cf9ea039` + `8563c39d`;
+  the rest (`ce7547ba`, `22815084`, `30332cf8`, `5e0541f5`, `b354dadf`,
+  `e63c35e6`, `09dcdb58`, `3d737a1c`, `ef5353ad`, `14b229d6`, `742ee914`,
+  vertex `afad6291`). Also open: whether the grey band by the water is
+  sand at all or the water's shore shading.
