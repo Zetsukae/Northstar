@@ -122,6 +122,45 @@ fn address_range(flags: u64) -> (usize, usize) {
     (1 << 32, (1 << bits) - 1)
 }
 
+/// Address space below 4 GiB held for the title's 32-bit graphics memory
+/// from the moment we start ([`hold_low_space`]), given back at its first
+/// request for such memory: `victory.exe` is linked without high-entropy
+/// address randomisation (for the card pools), and Windows then puts our
+/// own DLLs and heaps below 4 GiB too, which left the title's 185 MB
+/// reservation no room ("not enough memory resources", the title stopping
+/// on a breakpoint two seconds in). Address and bytes, 0 when none.
+static LOW_HELD: Mutex<(usize, usize)> = Mutex::new((0, 0));
+
+/// Holds `bytes` of address space below 4 GiB for the title's 32-bit
+/// memory. Called first thing by `victory run`.
+pub fn hold_low_space(bytes: usize) {
+    let mut requirements = MEM_ADDRESS_REQUIREMENTS {
+        LowestStartingAddress: (1usize << 28) as *mut c_void,
+        HighestEndingAddress: (u32::MAX as usize) as *mut c_void,
+        Alignment: 0,
+    };
+    let mut parameter = MEM_EXTENDED_PARAMETER::default();
+    parameter.Anonymous1._bitfield = MemExtendedParameterAddressRequirements as u64;
+    parameter.Anonymous2.Pointer = (&raw mut requirements).cast();
+    // SAFETY: a reservation of our own, the parameter outlives the call.
+    let at = unsafe { VirtualAlloc2(GetCurrentProcess(), std::ptr::null(), bytes, MEM_RESERVE, PAGE_NOACCESS, &mut parameter, 1) };
+    if at.is_null() {
+        tracing::warn!(bytes, error = %std::io::Error::last_os_error(), "no address space held below 4 GiB for the title's 32-bit memory");
+        return;
+    }
+    *LOW_HELD.lock().unwrap_or_else(|e| e.into_inner()) = (at as usize, bytes);
+    tracing::info!(at = format_args!("{at:p}"), mb = bytes >> 20, "address space held below 4 GiB for the title's 32-bit memory");
+}
+
+/// Gives back what [`hold_low_space`] held (once).
+fn release_low_space() {
+    let (at, _) = std::mem::take(&mut *LOW_HELD.lock().unwrap_or_else(|e| e.into_inner()));
+    if at != 0 {
+        // SAFETY: our own reservation, nothing in it.
+        unsafe { windows_sys::Win32::System::Memory::VirtualFree(at as *mut c_void, 0, windows_sys::Win32::System::Memory::MEM_RELEASE) };
+    }
+}
+
 pub extern "system" fn XMemVirtualAlloc(
     base: *mut c_void,
     size: usize,
@@ -129,6 +168,9 @@ pub extern "system" fn XMemVirtualAlloc(
     flags: u64,
     protect: u32,
 ) -> *mut c_void {
+    if base.is_null() && flags & ADDRESS_32BIT != 0 {
+        release_low_space();
+    }
     let (lowest, highest) = address_range(flags);
     let mut requirements = MEM_ADDRESS_REQUIREMENTS {
         LowestStartingAddress: lowest as *mut c_void,
@@ -179,7 +221,7 @@ pub extern "system" fn XMemVirtualAlloc(
     // read, made in the card's memory and mapped for the CPU.
     if constrained
         && kind & MEM_COMMIT != 0
-        && victory_gpu::card_pool_wanted(size)
+        && victory_gpu::card_pool_wanted(size, asked)
         && let Some(at) = victory_gpu::card_pool_alloc(size, highest)
     {
         note_protection(asked, kind, flags, at, size);

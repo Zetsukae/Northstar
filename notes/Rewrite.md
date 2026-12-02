@@ -354,6 +354,24 @@ card ~98% busy; the point is the model: it works on this PC. Next
 candidates: the small cached GPU regions (32 and 18 MB); the 596 MB
 coherent one is touched (18%) and needs a closer look.
 
+### The small regions too (`VICTORY_CARD_POOL=563,32,18`, 2026-12-02)
+
+Pools are now matched by whole MiB (18.75 MB counts as 18) and only for
+memory shaders may write (`PAGE_GRAPHICS_READWRITE`), so CPU-only memory of
+the same size never becomes one. All three made: 563 MB at `0xeb6b00000`,
+18 MB at `0xe2f40000`, 32 MB at `0x1152040000`. Runs pool0 / pool3
+(standing, the last 30 world seconds): 23.5 / 23.4 fps, preparing 29.3 /
+29.0 ms, copies 10.1 / 9.6 ms, private memory 30,049 / 29,631 MB; the same
+picture. The small ones add nothing measurable.
+
+**Found on the way:** without high-entropy randomisation Windows puts our
+own DLLs and heaps below 4 GiB, and in two runs the title's 185 MB 32-bit
+reservation was refused ("not enough memory resources"; the title stopped
+on a breakpoint two seconds in, with or without pools). `victory run` now
+holds 768 MB below 4 GiB from its first moment and gives it back at the
+title's first request for 32-bit memory (`xmem::hold_low_space`); held at
+`0x20000000`.
+
 What it should buy here: the card is ~98% busy, so less CPU work alone
 will not show in the frame rate; less of the card's time on our copies
 and compares (~15 ms in the timing run), less PC memory, and fewer

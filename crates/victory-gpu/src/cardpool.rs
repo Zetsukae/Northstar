@@ -41,10 +41,12 @@ fn sizes() -> &'static [usize] {
     })
 }
 
-/// Whether title memory of `size` bytes is to be a card pool.
-pub fn wanted(size: usize) -> bool {
-    let mb = size >> 20;
-    size.is_multiple_of(1 << 20) && sizes().contains(&mb)
+/// Whether title memory of `size` bytes (in whole MiB, rounded down) that
+/// the title asked for with protection `protect` is to be a card pool: only
+/// memory shaders may write (`PAGE_GRAPHICS_READWRITE`, 0x2000), so that
+/// CPU-only memory of the same size never is.
+pub fn wanted(size: usize, protect: u32) -> bool {
+    protect & 0x2000 != 0 && sizes().contains(&(size >> 20))
 }
 
 struct Pool {

@@ -181,6 +181,11 @@ enum Console {
 
 fn main() -> Result<()> {
     victory_core::logging::init("info");
+    // Before anything else takes address space below 4 GiB (this program
+    // is linked without high-entropy randomisation): room for the title's
+    // 32-bit graphics memory (`xmem::hold_low_space`).
+    #[cfg(windows)]
+    victory_hle::modules::xmem::hold_low_space(768 << 20);
     // The audio recorder `run` starts for `VICTORY_AUDIO_CAPTURE`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if victory_hle::modules::audio::capture::child() {
