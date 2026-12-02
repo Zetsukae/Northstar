@@ -331,4 +331,17 @@ zone becomes near.
 - The save's spawn is now on the beach with black ground in view: scripted
   runs can test the black sand from here on, without a drive (frame 3300 is
   in the world, standing).
+- **2026-12-02 the batch cull's visibility is not it:** its lane tests are
+  all structured if/else (none ends a lane; listed with their branch
+  targets); the cull decision is a flag: at 0x2540 `v12 == -1` (visible)
+  picks a level, else `v11 = -1.0` (nothing written).
+  `VICTORY_PASS_AT=28800:2540` (every instance visible), beach spawn,
+  frames 3300/3600: **the same black band** behind the grass.
+- The near terrain variant `a6a6702e` / `43fc2af1` runs 0 groups in every
+  listed draw (3 of 3 at frame 3300 of run N1; its counts at
+  0x278c61d0, 0x278c61e0, 0x278c5c80). Its writer is not in the listing:
+  **the frame listing is partial** (some frames list no terrain draw at
+  all while terrain is on screen; noted 2026-11-29: about 1,200 of 6,000
+  operations). Making the listing whole is what the next step needs: then
+  the writer of those counts, and what it read, can be found.
 
