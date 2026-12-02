@@ -262,4 +262,19 @@ zone becomes near.
   (**[[Distant trees and shadows]]: near trees vanish**). Next: its tests
   (distance/LOD, occlusion, residency) one by one, as was done for the
   meshlet cull. No failed DirectStorage read in the drive's log.
+- **2026-12-02 `CS_Prop_BatchCull` read** (17af15c4015cb4b6, 5,587
+  instructions, shaderdump): it picks a detail level per instance from its
+  distance (`v9`, 0 the nearest; a fade fraction in `v11`, tests at
+  0x25ec/0x25f8), then branches per level (level 0 at 0x29b8, level 1 at
+  0x274c, ...), each writing tile records with atomic adds. The level-0
+  branch first reads two of the model's values (from the buffer
+  `s[28:31]`): an index (`s27`, at `s91 + 12`) and a count (`s42`, at
+  `s34 + 0x6c`); if the index is -1 or the count 0 it jumps past
+  (label_395C) and **writes nothing**, with no fallback to another level.
+  So a near instance whose level-0 data is not marked there is not drawn
+  at all: the black sand's near tiles, and the near trees that vanish
+  until their level 0 arrives ([[Distant trees and shadows]]). Lead: the
+  near-detail data streams in late or never. Next: our DirectStorage's
+  5 s summary (debug level: `VICTORY_LOG=info,victory_hle::modules::dstorage=debug`)
+  while driving: requests, MB/s, busy workers, requests waiting.
 
