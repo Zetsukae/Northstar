@@ -452,3 +452,26 @@ zone becomes near.
   say which pass wrote them). The records buffer is 2 MB, written by every
   batch cull of the frame and perhaps by records the title leaves from an
   earlier pass or frame.
+- **2026-12-02 the meshlet records name no ground draw** (runs R0, R1:
+  `copy_cull_records` copies the meshlet cull's input records to a
+  read-back buffer just before its dispatch, `frame-N-buffers.txt` tallies
+  them by draw). They name 30 prop and tree draws and none of the 60
+  running far ground draws.
+- **The CPU writes `[0, 1, 1, 0]`** in every ground draw's arguments
+  (run S0: each indirect record now carries the words in title memory when
+  the call is recorded, `cpu Some([..])`). The counts come from the card.
+- **The writer is `9209777e`**, an unnamed batch cull (11356 bytes of
+  code, 33 groups, between `CS_Prop_BatchCull` and the no-cull prop pass).
+  The batch culls all write through a view over the whole 185 MB region
+  (`Uav s0+1480: uav resource .. buffer Some((0x20b00000, 182452224))`),
+  which the address scans missed: they matched only placed views.
+  Skipping it (`VICTORY_SKIP_PIPELINES=9209777e8face9dd`, run S1) leaves
+  every `df4b2c77` draw at 0 groups (158 of 386 ran before).
+- **But those draws are ground cover, not the sand.** With `9209777e`
+  skipped the grass and shrubs on the beach are gone and the black sand
+  looks the same as before. So `df4b2c77` (and its near part `a6a6702e`)
+  are the plants on the ground; the findings above about "ground draws"
+  are about them. The sand itself is some other draw, not found yet.
+- Next: find the sand's own draw. Skip pipelines in turn (or by halves of
+  the frame's mesh/vertex draws over the beach) until the black band
+  changes; then trace that draw's inputs.

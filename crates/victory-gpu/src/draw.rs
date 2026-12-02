@@ -3118,6 +3118,24 @@ impl State {
         text
     }
 
+    /// Records a copy of the meshlet cull's input records (table 0, dword
+    /// 16) into the frame's buffers ([`crate::capture::note_buffer`]).
+    #[cfg(feature = "diagnostics")]
+    fn copy_cull_records(&self, list: &HostList) {
+        let Some(Root::Table(table)) = self.roots_ref(true).first() else {
+            return;
+        };
+        let Some((at, len)) = crate::descriptor::view(table + 16 * 4).as_ref().and_then(crate::descriptor::host::buffer_range) else {
+            return;
+        };
+        let Some(shadow) = crate::shadow::find(at, len) else {
+            return;
+        };
+        crate::capture::note_buffer(&list.list, &shadow.buffer, shadow.offset(at), len, || {
+            format!("meshlet cull records at {at:#x}, list {:#x}", std::ptr::from_ref(list) as usize)
+        });
+    }
+
     /// For the frame listing, after a dispatch of `CS_PackInstances`
     /// ([`PACK_INSTANCES`], `notes/Black sand.md`): the draws it packs and
     /// the instance count each holds in title memory as the dispatch is
@@ -4464,6 +4482,12 @@ impl State {
         });
         #[cfg(feature = "diagnostics")]
         list.ran_indirect(p.pso.as_raw() as usize, &p.name, kind, max, &self.user);
+        // Diagnostics: the meshlet cull's input records as the card holds
+        // them now (`notes/Black sand.md`).
+        #[cfg(feature = "diagnostics")]
+        if kind == DISPATCH && p.stages.iter().any(|s| s.shader.hash.starts_with(TERRAIN_CULL)) {
+            self.copy_cull_records(list);
+        }
         if kind == MESH {
             self.mesh_scissor(list, true);
         }
@@ -4486,7 +4510,12 @@ impl State {
         #[cfg(feature = "diagnostics")]
         if max == 1 && counter.is_none() {
             crate::capture::note_record(&list.list, &bounded, at, 4, || {
-                format!("kind {kind} at {arguments:#x} {:?}", p.name)
+                // And what title memory holds there as the call is recorded
+                // (the title's CPU may write the arguments itself).
+                let mut cpu = [0u8; 16];
+                let cpu = crate::host::read_into(arguments as *const u8, &mut cpu)
+                    .then(|| cpu.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<_>>());
+                format!("kind {kind} at {arguments:#x} {:?} cpu {cpu:?}", p.name)
             });
         }
         if kind == DISPATCH {

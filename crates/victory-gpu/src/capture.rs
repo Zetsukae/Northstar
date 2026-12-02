@@ -584,6 +584,107 @@ pub(crate) fn note_record(
     texts.push(if recorded == frame { what } else { format!("{what} (recorded in frame {recorded})") });
 }
 
+/// Buffers copied on the card for a listed frame ([`note_buffer`]): the
+/// frame, the read-back buffer, its bytes, what they are.
+#[cfg(feature = "diagnostics")]
+static BUFFERS: std::sync::Mutex<Vec<(u64, ID3D12Resource, u64, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// For a listed frame ([`listed`], the nearest as [`op`] files lines):
+/// records into `list` a copy of `bytes` of `from` at `offset` (a title
+/// buffer's host side, which shaders of the list may just have written),
+/// read back when the frame is presented and written out by
+/// [`dump_buffers`]. At most 8 a frame. Between two barriers of every
+/// unordered access; the source is copied from the state it is in (buffers
+/// in the common state are promoted to the copy's), which the debug layer
+/// may name: diagnostics only.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn note_buffer(list: &ID3D12GraphicsCommandList, from: &ID3D12Resource, offset: u64, bytes: u64, what: impl FnOnce() -> String) {
+    let recorded = crate::queue::presented() + 1;
+    let Some(frame) = near(recorded) else { return };
+    if folder().is_none() || bytes == 0 {
+        return;
+    }
+    let Some(host) = crate::host::host() else { return };
+    let mut buffers = BUFFERS.lock().unwrap_or_else(|e| e.into_inner());
+    if buffers.iter().filter(|b| b.0 == frame).count() >= 8 {
+        return;
+    }
+    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() };
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: bytes,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        ..Default::default()
+    };
+    let mut buffer: Option<ID3D12Resource> = None;
+    // SAFETY: plain creation.
+    let made = unsafe {
+        host.device
+            .CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, None, &mut buffer)
+    };
+    let (Ok(()), Some(buffer)) = (made, buffer) else { return };
+    let uav = D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_UAV, ..Default::default() };
+    // SAFETY: an open list and live buffers; the range lies in `from`
+    // (the caller's view of it).
+    unsafe {
+        list.ResourceBarrier(std::slice::from_ref(&uav));
+        list.CopyBufferRegion(&buffer, 0, from, offset, bytes);
+        list.ResourceBarrier(std::slice::from_ref(&uav));
+    }
+    let what = what();
+    let what = if recorded == frame { what } else { format!("{what} (recorded in frame {recorded})") };
+    buffers.push((frame, buffer, bytes, what));
+}
+
+/// Writes the buffers [`note_buffer`] kept for `frame` to
+/// `frame-<n>-buffers.txt`, as records of 16 bytes (the meshlet cull's
+/// input): each nonzero one with its index, its four words and the draw
+/// it names (`(w1 >> 22) | (w2 >> 24) << 10`), then the records by draw.
+#[cfg(feature = "diagnostics")]
+fn dump_buffers(frame: u64) {
+    use std::io::Write;
+    let mine: Vec<_> = {
+        let mut all = BUFFERS.lock().unwrap_or_else(|e| e.into_inner());
+        let (mine, rest) = std::mem::take(&mut *all).into_iter().partition(|b| b.0 == frame);
+        *all = rest;
+        mine
+    };
+    if mine.is_empty() {
+        return;
+    }
+    let Some(folder) = folder() else { return };
+    let Ok(mut file) = std::fs::File::create(folder.join(format!("frame-{frame}-buffers.txt"))) else {
+        return;
+    };
+    for (_, buffer, bytes, what) in mine {
+        let _ = writeln!(file, "BUFFER {what} ({bytes} bytes)");
+        let mut data = std::ptr::null_mut();
+        // SAFETY: the copy has run; `bytes` bytes.
+        unsafe {
+            if buffer.Map(0, None, Some(&mut data)).is_ok() {
+                let words = std::slice::from_raw_parts(data.cast::<u32>(), bytes as usize / 4);
+                let mut draws: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
+                for (i, r) in words.chunks_exact(4).enumerate() {
+                    if r.iter().all(|&w| w == 0) {
+                        continue;
+                    }
+                    let draw = (r[2] >> 24) << 10 | r[1] >> 22;
+                    *draws.entry(draw).or_default() += 1;
+                    let _ = writeln!(file, "{i} {:08x} {:08x} {:08x} {:08x} draw {draw}", r[0], r[1], r[2], r[3]);
+                }
+                let named: Vec<String> = draws.iter().map(|(d, n)| format!("{d}:{n}")).collect();
+                let _ = writeln!(file, "DRAWS (draw:records) {}", named.join(" "));
+                buffer.Unmap(0, None);
+            }
+        }
+        KEPT.lock().unwrap_or_else(|e| e.into_inner()).push(buffer);
+    }
+}
+
 /// Writes the records [`note_record`] kept for `frame` (every submission
 /// has run).
 #[cfg(feature = "diagnostics")]
@@ -656,6 +757,8 @@ pub(crate) fn dump_targets(frame: u64) {
     use std::sync::atomic::Ordering::Relaxed;
     #[cfg(feature = "diagnostics")]
     dump_records(frame);
+    #[cfg(feature = "diagnostics")]
+    dump_buffers(frame);
     let targets = std::mem::take(&mut *TARGETS.lock().unwrap_or_else(|e| e.into_inner()));
     let Some(host) = crate::host::host() else { return };
     for (i, (resource, copy)) in targets.iter().enumerate() {
