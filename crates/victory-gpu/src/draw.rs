@@ -3184,20 +3184,18 @@ impl State {
             zero_title += u32::from(title_ok && t == 0);
             zero_host += u32::from(host_ok && h == 0);
             differ += u32::from(title_ok && host_ok && t != h);
-            if (title_ok && t == 0) || (host_ok && h == 0) || (title_ok && host_ok && t != h) {
-                if lines.len() < 48 {
-                    lines.push(format!(
-                        "
-    ~cull tile {i} draw {draw} slot {slot}: bounds {at:#x}+{len:#x} count title={} host={} (copy {})",
-                        if title_ok { t.to_string() } else { "?".into() },
-                        if host_ok { h.to_string() } else { "?".into() },
-                        match &shadow {
-                            Some(s) if s.in_place() => "in place".to_string(),
-                            Some(s) => format!("{:#x}+{:#x}", s.span().0, s.span().1),
-                            None => "none".to_string(),
-                        }
-                    ));
-                }
+            if ((title_ok && t == 0) || (host_ok && h == 0) || (title_ok && host_ok && t != h)) && lines.len() < 48 {
+                lines.push(format!(
+                    "
+~cull tile {i} draw {draw} slot {slot}: bounds {at:#x}+{len:#x} count title={} host={} (copy {})",
+                    if title_ok { t.to_string() } else { "?".into() },
+                    if host_ok { h.to_string() } else { "?".into() },
+                    match &shadow {
+                        Some(s) if s.in_place() => "in place".to_string(),
+                        Some(s) => format!("{:#x}+{:#x}", s.span().0, s.span().1),
+                        None => "none".to_string(),
+                    }
+                ));
             }
         }
         let _ = write!(
