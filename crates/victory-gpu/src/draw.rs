@@ -3134,26 +3134,21 @@ impl State {
             .map(|&h| crate::descriptor::heap(h as This))
             .find(|h| !h.samplers())
         else {
-            return "
-    ~cull no view heap".into();
+            return "\n    ~cull no view heap".into();
         };
         let Some(Root::Table(table)) = self.roots_ref(true).first() else {
-            return "
-    ~cull no table 0".into();
+            return "\n    ~cull no table 0".into();
         };
         let Some(view) = crate::descriptor::view(table + 16 * 4) else {
-            return "
-    ~cull no view at table 0, dword 16".into();
+            return "\n    ~cull no view at table 0, dword 16".into();
         };
         let Some((records_at, records_len)) = crate::descriptor::host::buffer_range(&view) else {
-            return format!("
-    ~cull the records' view is no buffer: {}", view_state(Some(&view)));
+            return format!("\n    ~cull the records' view is no buffer: {}", view_state(Some(&view)));
         };
         let n = (records_len as usize / 16).min(MOST);
         let mut bytes = vec![0u8; n * 16];
         if !crate::host::read_into(records_at as *const u8, &mut bytes) {
-            return format!("
-    ~cull records at {records_at:#x} unreadable");
+            return format!("\n    ~cull records at {records_at:#x} unreadable");
         }
         let mut text = String::new();
         let (mut zero_title, mut zero_host, mut differ, mut no_view, mut read) = (0, 0, 0, 0, 0);
@@ -3169,8 +3164,7 @@ impl State {
             let Some((at, len)) = bounds.as_ref().and_then(crate::descriptor::host::buffer_range) else {
                 no_view += 1;
                 if lines.len() < 48 {
-                    lines.push(format!("
-    ~cull tile {i} draw {draw} slot {slot}: no buffer view ({})", view_state(bounds.as_ref())));
+                    lines.push(format!("\n    ~cull tile {i} draw {draw} slot {slot}: no buffer view ({})", view_state(bounds.as_ref())));
                 }
                 continue;
             };
@@ -3186,8 +3180,7 @@ impl State {
             differ += u32::from(title_ok && host_ok && t != h);
             if ((title_ok && t == 0) || (host_ok && h == 0) || (title_ok && host_ok && t != h)) && lines.len() < 48 {
                 lines.push(format!(
-                    "
-    ~cull tile {i} draw {draw} slot {slot}: bounds {at:#x}+{len:#x} count title={} host={} (copy {})",
+                    "\n    ~cull tile {i} draw {draw} slot {slot}: bounds {at:#x}+{len:#x} count title={} host={} (copy {})",
                     if title_ok { t.to_string() } else { "?".into() },
                     if host_ok { h.to_string() } else { "?".into() },
                     match &shadow {
@@ -3200,8 +3193,7 @@ impl State {
         }
         let _ = write!(
             text,
-            "
-    ~cull records at {records_at:#x}: {read} tiles read, count 0 in title memory {zero_title}, 0 in the host copy {zero_host}, the two differ {differ}, no buffer view {no_view}"
+            "\n    ~cull records at {records_at:#x}: {read} tiles read, count 0 in title memory {zero_title}, 0 in the host copy {zero_host}, the two differ {differ}, no buffer view {no_view}"
         );
         for l in lines {
             text.push_str(&l);
