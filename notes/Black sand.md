@@ -277,4 +277,11 @@ zone becomes near.
   near-detail data streams in late or never. Next: our DirectStorage's
   5 s summary (debug level: `VICTORY_LOG=info,victory_hle::modules::dstorage=debug`)
   while driving: requests, MB/s, busy workers, requests waiting.
+- **2026-12-02 streaming keeps up** (owner's drive, 4 minutes, shore and
+  trees, `VICTORY_LOG=...dstorage=debug`): 14-304 MB/s, at most 3 of the 16
+  read workers busy, requests waiting mostly 0-40 (one spike of 204,
+  cleared), never a wait for staging room. The near-detail data is not
+  late on our side. Next: whether the level-0 values the batch cull reads
+  are -1 in title memory or only in the host copy the card reads (a
+  compare of the cull's whole input buffers in a capture).
 
