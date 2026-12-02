@@ -2212,3 +2212,110 @@ pub(crate) mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod upload_heap_probe {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+    use windows::Win32::Graphics::Direct3D12::*;
+
+    /// Whether this PC offers D3D12 GPU upload heaps (the card's memory
+    /// mapped for the CPU through resizable BAR, `notes/Rewrite.md`), and
+    /// if so: where a mapped one lands in the address space, and what CPU
+    /// writes and reads into it cost. Run by name with --ignored --nocapture,
+    /// no game running.
+    #[test]
+    #[ignore = "a measurement of this PC: run it by name with --ignored --nocapture"]
+    fn gpu_upload_heaps_on_this_card() {
+        // SAFETY (the test): a device, a heap and a buffer of its own.
+        unsafe {
+            let mut d: Option<ID3D12Device> = None;
+            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut d).expect("no D3D12 device");
+            let device = d.unwrap();
+            let mut o16 = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+            let asked = device.CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS16,
+                (&raw mut o16).cast(),
+                size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS16>() as u32,
+            );
+            eprintln!("OPTIONS16 asked: {asked:?}; GPU upload heaps offered: {}", o16.GPUUploadHeapSupported.as_bool());
+            if !o16.GPUUploadHeapSupported.as_bool() {
+                return;
+            }
+            const SIZE: u64 = 256 << 20;
+            let mut heaps = Vec::new();
+            let mut total = 0u64;
+            // How much of it can be had, in 256 MiB heaps (at most 12 GiB).
+            while total < (12u64 << 30) {
+                let desc = D3D12_HEAP_DESC {
+                    SizeInBytes: SIZE,
+                    Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_GPU_UPLOAD, ..Default::default() },
+                    Alignment: 0,
+                    Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+                };
+                let mut heap: Option<ID3D12Heap> = None;
+                if device.CreateHeap(&desc, &mut heap).is_err() {
+                    break;
+                }
+                heaps.push(heap.unwrap());
+                total += SIZE;
+            }
+            eprintln!("GPU upload heaps made: {} MiB in {} heaps", total >> 20, heaps.len());
+            let mut buffer: Option<ID3D12Resource> = None;
+            device
+                .CreatePlacedResource(
+                    &heaps[0],
+                    0,
+                    &D3D12_RESOURCE_DESC {
+                        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                        Width: SIZE,
+                        Height: 1,
+                        DepthOrArraySize: 1,
+                        MipLevels: 1,
+                        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                        ..Default::default()
+                    },
+                    D3D12_RESOURCE_STATE_COMMON,
+                    None,
+                    &mut buffer,
+                )
+                .expect("no buffer in a GPU upload heap");
+            let buffer = buffer.unwrap();
+            let mut at = std::ptr::null_mut();
+            buffer.Map(0, None, Some(&mut at)).expect("not mapped");
+            let at = at.cast::<u8>();
+            eprintln!(
+                "mapped at {:#x} (below 2^40, the title's window: {}); the card's address {:#x}",
+                at as usize,
+                (at as usize) < (1usize << 40),
+                buffer.GetGPUVirtualAddress()
+            );
+            let time = |f: &mut dyn FnMut()| {
+                let mut best = f64::MAX;
+                for _ in 0..3 {
+                    let started = std::time::Instant::now();
+                    f();
+                    best = best.min(started.elapsed().as_secs_f64());
+                }
+                best
+            };
+            let gbs = |s: f64| SIZE as f64 / (1u64 << 30) as f64 / s;
+            let write = time(&mut || std::ptr::write_bytes(at, 0x5a, SIZE as usize));
+            let mut sum = 0u64;
+            let read = time(&mut || {
+                let words = std::slice::from_raw_parts(at.cast::<u64>(), (SIZE / 8) as usize);
+                sum = words.iter().fold(0u64, |a, &w| a.wrapping_add(w));
+            });
+            // The same in memory of ours.
+            let mut own = vec![0u8; SIZE as usize];
+            let own_write = time(&mut || std::ptr::write_bytes(own.as_mut_ptr(), 0x5a, SIZE as usize));
+            eprintln!(
+                "CPU into the card's memory: writes {:.1} GiB/s, reads {:.2} GiB/s (sum {sum:#x}); into PC memory: writes {:.1} GiB/s",
+                gbs(write),
+                gbs(read),
+                gbs(own_write)
+            );
+            buffer.Unmap(0, None);
+        }
+    }
+}

@@ -218,5 +218,56 @@ What stays useful from M0: the translator's page directory runs on a card
 gathers are cheap (spike 3). The switches (`VICTORY_POOL_HEAP=1|2`) stay,
 off, for a PC with more memory.
 
+## Route 2: the title's memory region by region (2026-12-02)
+
+After the owner's pointer to the SandBar fork (VIctory-SandBar, GPL-3.0:
+its design and findings are read, none of its code is taken). Its idea:
+no one memory model for everything, but one per region of title memory,
+chosen by how the title's CPU and the card use that region, each behind a
+switch and measured. The heart of it: D3D12 **GPU upload heaps**, the
+card's memory mapped for the CPU through resizable BAR, placed at the
+title's own addresses, so the title's stores land in the card's memory and
+nothing is copied, watched or compared there.
+
+### This PC (probe `upload_heap_probe`, `inplace.rs`, 2026-12-02)
+
+RX 9060 XT, Windows 11 build 26300: GPU upload heaps **offered**
+(`D3D12_OPTIONS16`); 12 GiB of them made in 256 MiB heaps; CPU writes into
+them **26 GiB/s**, CPU reads **0.02 GiB/s** (uncached over the bus: about a
+thousandth of PC memory). So only memory the title's CPU does not read may
+live there. The test binary's mapping landed at 0x240_4000_0000, above the
+title's 2^40 window: `victory.exe` needs high-entropy address
+randomisation off (`/HIGHENTROPYVA:NO`), as SandBar found, for the driver
+to place heaps low.
+
+### The regions (sizes from SandBar's census of the same title; ours to measure)
+
+| Region | Size | Where it would live | CPU writes reach the card | GPU writes reach the CPU |
+|---|---|---|---|---|
+| Descriptor heap (lead of the 185 MiB reservation) | 38 MiB | PC memory, as now (the CPU reads it at every draw) | as now | as now |
+| Write-combined part of it | 47 MiB | **GPU upload heap at the title's address** | the stores are the upload | the title does not read it |
+| Cached back of it | 100 MiB | PC memory with a copy on the card, as now | as now | as now |
+| Write-combined GPU pool | 1277 MiB | PC memory, mirrored on the card (the title's CPU reads it a lot) | one write-watch sweep per submission | not copied back, but a "coherent set" of blocks the CPU writes inside declared shader writes |
+| GPU arena (16 GiB reserved, pages mapped in) | varies | PC memory with copies | from its writers' notices (DirectStorage, file reads, remaps, video) | the title does not read it back |
+| Cached GPU memory the title reads back | varies | opened in place (`OpenExistingHeapFromAddress1`) | the card reads it in place | the card writes it in place: nothing to land |
+
+### Steps (each a switch, off until measured; fps, card and PC memory, and the three open bugs)
+
+1. **Census:** log every title allocation with its protection
+   (`PAGE_WRITECOMBINE`, `PAGE_GRAPHICS_*`, the GPU bits) and size, to
+   find these regions in our runs (`xmem.rs`).
+2. **`/HIGHENTROPYVA:NO`** for `victory.exe`, and the probe repeated in
+   it: heaps below 2^40.
+3. **Card pools:** the write-combined 47 MiB as a GPU upload heap at the
+   title's address (the heap made first, the PC parts reserved around it).
+4. **Land in place** for cached read-back memory.
+5. **Arena by notices**, then the **pool mirror**.
+
+What it should buy here: the card is ~98% busy, so less CPU work alone
+will not show in the frame rate; less of the card's time on our copies
+and compares (~15 ms in the timing run), less PC memory, and fewer
+places for a stale copy (the class of Black sand, if the loop limits are
+not all of it).
+
 Related: [[Black sand]], [[Distant trees and shadows]], [[Water scramble]],
 [[GPU heap and textures]], [[Debug switches]].
