@@ -232,3 +232,16 @@ pixel fade kills (impostor and foliage), stencil. Next: read the LOD and
 fade selection of `CS_Tree_BatchCull` (what decides that an instance is
 in a hand-over, and which lists it is appended to), with an F9 capture in
 a band and the indirect records of that frame.
+
+- **2026-12-02** Lead: the translator's loop caps (`lower.rs`: a pixel loop
+  is cut at 128 iterations, a vertex or mesh one at 256, a compute one at
+  4,096; a lane cut short drops its result). Test:
+  `VICTORY_SHADER_LOOP_LIMIT=65536` for every stage (diag). A scripted
+  capture at the house drew near terrain and tree batches the default run
+  did not (one sample). The owner's drive (FSR Ultra Performance): **low
+  frame rate with deep drops (median 20 fps, 10th percentile 2.6),
+  objects still flicker, the water scramble still there**: unplayable.
+  Not the fix: raising every cap costs a lot and fixes none of the three.
+  (A capture of the first frame in the world shows white halos around
+  trees and a dark sky: the first frame after loading, history not built.)
+
