@@ -302,4 +302,12 @@ zone becomes near.
   on the model entry of a near tile, as `VICTORY_CLOCK_WRITER` did for the
   clock) and what it waits for (an I/O status, a GPU result read back, a
   budget of its own: its crash reports show its pools 94-95% full).
+- **2026-12-02 level 0 is marked:** `VICTORY_WATCH_LOD0=1` capture at the
+  shore (frames 5159-5161): every batch of the batch cull has its
+  nearest-level entry set (78 and 86 batches, none at -1, none with 0
+  parts). The level-0 skip is not what leaves the near tiles out. Next:
+  the batch cull's own per-instance tests (code 28,800 bytes): keep every
+  lane at its float tests (distance window 0x2a0, 0x2c0, 0x31c, 0x568;
+  planes 0x9c0, 0xa80; depth-pyramid occlusion 0x15d8, 0x16d0, 0x1760,
+  0x18c8; fade window 0x25ec, 0x25f8).
 

@@ -56,7 +56,8 @@ fn main() {
             Ok(host) => {
                 std::fs::write(format!("{out}/{name}.dxil"), &host.dxil).expect("no dxil written");
                 println!(
-                    "{name}: console {total} instructions {kinds:?} vgprs {} wave64 {}; host {} bytes",
+                    "{name}: console {total} instructions {kinds:?} code {} bytes (the key of VICTORY_KEEP_AT and VICTORY_PASS_AT) vgprs {} wave64 {}; host {} bytes",
+                    native.as_ref().map_or(0, |p| p.code.len()),
                     native.as_ref().map_or(0, |p| p.vgprs),
                     native.as_ref().is_some_and(|p| p.wave64),
                     host.dxil.len()
