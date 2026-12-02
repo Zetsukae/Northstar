@@ -376,3 +376,31 @@ zone becomes near.
   thresholds in its constants: camera position, screen scale): if it never
   picks the nearest level, that is the black ground, and maybe also the
   near trees that come and go.
+- **2026-12-02 the level choice is not it** (`VICTORY_PASS_AT=28800:2488`,
+  checked live: the translation differs with it): every instance of
+  `CS_Prop_BatchCull` takes level 0 where its batch has one (the distance
+  test against the batch's first threshold, constants at +0x48: four
+  distances, the camera at s36..s38). Beach spawn, frame 3300: **the same
+  black band**, the near shader again at 0 of 12. How the cull picks: level
+  count from which thresholds are >= 0; level 0 if the distance is under the
+  first; a fade fraction can push a level one further (flag bit at s34+s44,
+  fraction < 0.5 or < 1/255).
+- **The meshlet cull does not drop it either** (`VICTORY_PASS_AT=9856:2598`,
+  its last gate forced open, every record counted): far shader 214 of 487
+  draws run (as before: most empty draws have no records at all), near
+  shader 0 of 13. So **no record names the near shader's draws.**
+- What `a6a6702e` is: not a near level. Each ground tile's draws come as two
+  or three `df4b2c77` draws then one `a6a6702e` (draw indices d, d+1, d+2,
+  d+3); near tiles run their `df4b2c77` draws with many groups (140, 162).
+  So it is a fourth part of a tile with its own shader (a layer or
+  material), the one part never sent. In the batch cull a model's parts
+  are 12-byte entries (at s10 + 12 * index, word 1 low 24 bits = meshlet
+  count); a part whose word 0 or meshlet count is 0 is skipped. Next: read
+  the near tiles' part entries for that fourth part in title memory (the
+  model buffer, table 0 dword 688), and see whether they are 0 (data the
+  console fills and we do not) or whether a mask skips them.
+- A census of the meshlet cull's records read on the CPU at recording time
+  does not match the counts (another moment or another dispatch): records
+  must be read on the card's side, as the indirect records are.
+- Files of the frame listing that show 0 bytes in a folder listing are not
+  empty: the game was closed with them open (`wc -c` gives their size).

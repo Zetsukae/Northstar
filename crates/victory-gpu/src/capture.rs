@@ -230,13 +230,35 @@ fn write_lines(frame: u64, lines: impl IntoIterator<Item = String>) {
     };
     static FILES: std::sync::Mutex<Vec<(u64, u64, std::fs::File)>> = std::sync::Mutex::new(Vec::new());
     let mut files = FILES.lock().unwrap_or_else(|e| e.into_inner());
-    files.retain(|f| f.0 + STALE >= frame);
+    files.retain(|f| {
+        let keep = f.0 + STALE >= frame;
+        if !keep {
+            tracing::info!(frame = f.0, lines = f.1, "frame listing: written out");
+        }
+        keep
+    });
     let at = match files.iter().position(|f| f.0 == frame) {
         Some(at) => at,
         None => {
-            let Ok(made) = std::fs::File::create(folder.join(format!("frame-{frame}-ops.txt"))) else {
-                return;
+            // Made anew once; a frame whose file was let go (lines still
+            // arriving after `STALE` frames) is added to, not emptied.
+            static MADE: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+            let path = folder.join(format!("frame-{frame}-ops.txt"));
+            let mut made_before = MADE.lock().unwrap_or_else(|e| e.into_inner());
+            let opened = if made_before.contains(&frame) {
+                std::fs::OpenOptions::new().append(true).open(&path)
+            } else {
+                made_before.push(frame);
+                std::fs::File::create(&path)
             };
+            let made = match opened {
+                Ok(made) => made,
+                Err(e) => {
+                    tracing::warn!(frame, %e, "frame listing: no file");
+                    return;
+                }
+            };
+            tracing::info!(frame, path = %path.display(), "frame listing: file opened");
             files.push((frame, 0, made));
             files.len() - 1
         }
