@@ -398,6 +398,21 @@ the regions the CPU reads in part (the write-combined pool and buffers):
 a mirror on the card with one sweep per submission, as SandBar does for
 its pool, not a heap.
 
+### Before the mirror: what the write-combined regions cost now (run pool0, 2026-12-02)
+
+The copy statistics by range (`copied from ...`, per frame, standing):
+the busiest range of the write-combined buffers, 90 MB at `0xd6b610000`,
+is asked for 5.4 times a frame, 514 MB asked, **0.49 ms** of copying; the
+write-combined pool's busiest views (`memory 0x40000`) 0 to 0.7 ms each.
+Most refreshes find nothing new. Together perhaps 2-3 ms of the ~10 ms of
+copies a frame, on the CPU's side, while the card is ~98% busy. A mirror
+(SandBar's pool route: a reserved buffer on the card, tiles committed on
+first use, one write-watch sweep and one batched upload a submission,
+textures over the pool detiled from it, no copy-back but a coherent set
+for blocks the CPU writes inside declared shader writes) is several days of
+work for that: held until the card is no longer the limit, or until a bug
+traced to a stale copy in these regions asks for it.
+
 What it should buy here: the card is ~98% busy, so less CPU work alone
 will not show in the frame rate; less of the card's time on our copies
 and compares (~15 ms in the timing run), less PC memory, and fewer
