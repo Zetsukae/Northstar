@@ -4044,6 +4044,12 @@ impl Shadow {
         }
         let copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
         let same = crate::watch::nothing_new(from, to, start / PAGE, &copied, self.ranged(from, to));
+        drop(copied);
+        // A range taken as unchanged is where a write nothing told of hides:
+        // checked too.
+        if same {
+            self.refresh_check(from, to);
+        }
         #[cfg(feature = "diagnostics")]
         if same {
             use crate::copystat::{C, add};
