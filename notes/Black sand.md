@@ -237,4 +237,29 @@ zone becomes near.
   Suspect: in place (port 1) the UAV writes and the indirect read go
   through two placed buffers over the same memory, and the read does not
   see the writes. Test: `VICTORY_PORT_CONSTANTS=0`.
+- **2026-12-02 (owner's drives, same shore):**
+  1. `VICTORY_PORT_CONSTANTS=0` (port 1 off): **still black.** The cull now
+     runs (about 9,830 groups a frame instead of 0), and the census reads
+     the dispatch's own records (its base, user value 5, is 0): all 4,096
+     tiles read have a meshlet count above 0, the same in title memory and
+     the host copy. So the bounds data arrives. With port 1 on, the cull's
+     arguments read `[0, 1, 1]` in the capture, but terrain draws still got
+     groups: the capture read the in-place memory through another path; the
+     share of near terrain draws at 0 is the same either way (24 of 54 on,
+     63 of 168 and 34 of 99 off).
+  2. Port 1 off **and every test of the cull forced to pass**
+     (`VICTORY_PASS_AT=9856:4c4,568,5cc,630,68c`,
+     `VICTORY_KEEP_AT=9856:43c,87c`): **still black**; frame 3808: 74 of
+     114 `df4b2c77` draws and all 17 `a6a6702e` draws at 0, alike for the
+     draws whose arguments the cull writes (0x27864b00, 15,600 dwords) and
+     those elsewhere (0x2668xxxx). So those draws never get a tile into the
+     cull's list: **the earlier "every cull test off" runs were made with
+     port 1 on, where the cull never ran, and proved nothing.**
+  The tile list (`table 0+16`) is written by `CS_Prop_BatchCull`,
+  `CS_Prop_BatchNoCull`, `CS_Tree_BatchCull` and
+  `CS_Tree_BatchCull_ImposterOnly` (UAV table 1+16). The near tiles are
+  left out by `CS_Prop_BatchCull`, the same family as the tree culls
+  (**[[Distant trees and shadows]]: near trees vanish**). Next: its tests
+  (distance/LOD, occlusion, residency) one by one, as was done for the
+  meshlet cull. No failed DirectStorage read in the drive's log.
 
