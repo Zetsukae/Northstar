@@ -284,4 +284,22 @@ zone becomes near.
   late on our side. Next: whether the level-0 values the batch cull reads
   are -1 in title memory or only in the host copy the card reads (a
   compare of the cull's whole input buffers in a capture).
+- **2026-12-02 not a stale copy:** the batch cull's inputs (the 174 MB
+  model buffer at 0x20b00000 through table 0+688, and the small tables at
+  table 0+128 and table 1+0) lie in the 185 MB 32-bit region, which port 1
+  runs in place: the card reads title memory itself there, so the level-0
+  index of -1 is in title memory: **the title itself has not marked the
+  near level loaded.**
+- **2026-12-02 not the memory figures:** the title imports
+  `GlobalMemoryStatusEx` (from `api-ms-win-core-sysinfo`, now bound to
+  `xmem.rs`'s, which logs and, with `VICTORY_MEMORY_STATUS=console`,
+  reports the title's 13.5 GB limit with half available) but never calls
+  it in play (its crash reporter does); `XMemGetWorkingSetStatistics` is
+  never asked either.
+- **Where it stands:** the near level is never marked loaded by the title,
+  while its streaming keeps up and nothing it reads is stale. Next idea:
+  find the title's code that sets that index (a hardware write watchpoint
+  on the model entry of a near tile, as `VICTORY_CLOCK_WRITER` did for the
+  clock) and what it waits for (an I/O status, a GPU result read back, a
+  budget of its own: its crash reports show its pools 94-95% full).
 

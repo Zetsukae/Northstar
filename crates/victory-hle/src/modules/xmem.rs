@@ -2079,6 +2079,48 @@ pub extern "system" fn XMemGetWorkingSetStatistics(_which: u32, out: *mut Workin
     1
 }
 
+/// `GlobalMemoryStatusEx` for the title. As the host's, which reports the
+/// PC: 32 GB in all and, with the layer's own memory in the process, often
+/// under 2 GB available; a console reports the title's own memory. A title
+/// that sizes its streaming by what is available would hold back its
+/// nearest detail (the Black sand note: the batch cull draws nothing for an
+/// instance whose nearest level is not marked loaded). With
+/// `VICTORY_MEMORY_STATUS=console` (off unless set): the title's limit as
+/// the total and half of it available, as a test. The first askings and
+/// every 1,024th are logged with what the host said.
+pub extern "system" fn GlobalMemoryStatusEx(out: *mut windows_sys::Win32::System::SystemInformation::MEMORYSTATUSEX) -> BOOL {
+    // SAFETY: the title passes its structure, its length filled in.
+    let ok = unsafe { windows_sys::Win32::System::SystemInformation::GlobalMemoryStatusEx(out) };
+    if ok == 0 || out.is_null() {
+        return ok;
+    }
+    static CONSOLE: LazyLock<bool> = LazyLock::new(|| std::env::var("VICTORY_MEMORY_STATUS").is_ok_and(|v| v == "console"));
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    let asked = ASKED.fetch_add(1, Ordering::Relaxed);
+    // SAFETY: filled in by the host just now.
+    let m = unsafe { &mut *out };
+    if asked < 4 || asked.is_multiple_of(1024) {
+        tracing::info!(
+            asked = asked + 1,
+            total_mb = m.ullTotalPhys >> 20,
+            available_mb = m.ullAvailPhys >> 20,
+            load = m.dwMemoryLoad,
+            console = *CONSOLE,
+            "the title asks how much memory the system has (GlobalMemoryStatusEx; the host's figures)"
+        );
+    }
+    if *CONSOLE {
+        let (gpu_optimal, standard) = victory_gpu::console::current().title_memory();
+        let total = (gpu_optimal + standard) as u64;
+        m.ullTotalPhys = total;
+        m.ullAvailPhys = total / 2;
+        m.ullTotalPageFile = total;
+        m.ullAvailPageFile = total / 2;
+        m.dwMemoryLoad = 50;
+    }
+    ok
+}
+
 /// Hands title memory (standard, in 2 MiB pages) to the system. The other
 /// transfers involve tools memory, which a retail console has none of.
 pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
@@ -2115,7 +2157,8 @@ extern "system" fn title_virtual_free(address: *mut c_void, size: usize, kind: u
 pub(crate) fn module() -> HleModule {
     HleModule {
         name: "xmem",
-        dlls: &["xmem.dll", "kernel32.dll", "kernelbase.dll", "api-ms-win-core-memory-*"],
+        // (`GlobalMemoryStatusEx` comes from the sysinfo set.)
+        dlls: &["xmem.dll", "kernel32.dll", "kernelbase.dll", "api-ms-win-core-memory-*", "api-ms-win-core-sysinfo-*"],
         exports: vec![
             crate::HleExport { name: "VirtualFree", address: title_virtual_free as *const () as usize },
             hle_export!(XMemAlloc),
@@ -2131,6 +2174,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(XMemVirtualQuery),
             hle_export!(XMemGetWorkingSetStatistics),
             hle_export!(XMemTransferMemory),
+            hle_export!(GlobalMemoryStatusEx),
         ],
     }
 }
