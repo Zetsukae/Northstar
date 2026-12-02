@@ -226,6 +226,9 @@ pub extern "system" fn XMemVirtualAlloc(
     }
     note_protection(asked, kind, flags, at as usize, size);
     super::memcensus::allocated(at as usize, size, kind, flags, asked, constrained);
+    if constrained && !at.is_null() {
+        victory_gpu::cpu_reads_region(at as usize, size, format!("{} {asked:#x}", super::memcensus::class(asked)));
+    }
     at
 }
 

@@ -96,6 +96,10 @@ mod shadow;
 #[cfg(windows)]
 mod backreads;
 #[cfg(windows)]
+mod cpureads;
+#[cfg(windows)]
+pub use cpureads::region as cpu_reads_region;
+#[cfg(windows)]
 mod tiles;
 pub mod signature;
 mod switch;

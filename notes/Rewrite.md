@@ -288,6 +288,47 @@ streaming thread ran six times longer from the card's memory) says the
 GDK's word is not enough: the next step measures which of these regions
 the title's CPU actually reads, before any is placed on the card.
 
+### What the CPU touches, by region (`VICTORY_CPU_READS=1`, run cpureads4, 2026-12-02)
+
+`cpureads.rs`: from 90 s on, each second 64 random committed 4 KiB pages
+per region are taken out of the working set (`VirtualUnlock`) and a second
+later `QueryWorkingSetEx` says which came back (a touch: the title's CPU,
+the kernel's I/O, or our own copies). Where the region has a write watch
+and the page was not yet written, its bit says whether the touch wrote.
+(A first version put guard flags on sampled pages: it crashed the title
+three times, at its first second of sampling, a write fault in a store
+renderer port 2 patched; guard flags meet the layer's own write guards.)
+Standing at the house, 3 minutes of samples, share of sampled pages
+touched within one second:
+
+| Region | Touched | Of the watched ones: written / read only |
+|---|---|---|
+| Page pool, 6,236 MB (cached, GPU rw, mappable) | **0.0%** | not watched |
+| Coherent, 563 MB | **0.0%** | 0.0% / 0.0% |
+| Cached GPU rw, 32 MB and 18 MB | **0.0%** | 0.0% / 0.0% |
+| Write-combined pool, 3,378 MB (mappable) | 1.0% | not watched |
+| Write-combined buffers, 2,199 MB | 1.5% | 0.2% / **1.0%** |
+| Coherent, 1,172 MB | 17.7% | 0.1% / 2.4% |
+| Coherent, 596 MB | 18.3% | 0.0% / 0.0% (most pages already written) |
+| CPU view of the physical pages, 24 GB | 4.7% | not watched |
+| GPU arena, 24 GB | 4.1% | not watched |
+| 32-bit reservation, 185 MB (descriptor heap) | 30.8% | not watched |
+
+Reading it:
+
+- The CPU leaves the **6.2 GB page pool** alone while standing, but it is
+  made of physical pages the title also maps at other addresses (its CPU
+  view at 0x1_0000_0000 is touched): memory of a GPU upload heap cannot be
+  mapped twice, so the pool takes the mirror route, not a heap.
+- The **563 MB coherent** reservation and the small cached GPU regions are
+  not touched at all, and they are plain committed memory: the first
+  candidates for GPU upload heaps at the title's address.
+- The **write-combined buffers** are read: about 1% of their pages a
+  second (whose code, ours or the title's, this cannot tell). In the card's
+  memory each read costs a thousand times more: not a candidate as they
+  are.
+- Only standing; a drive streams more.
+
 What it should buy here: the card is ~98% busy, so less CPU work alone
 will not show in the frame rate; less of the card's time on our copies
 and compares (~15 ms in the timing run), less PC memory, and fewer
