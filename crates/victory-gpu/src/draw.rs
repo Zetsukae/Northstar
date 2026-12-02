@@ -3106,7 +3106,7 @@ impl State {
         if compute && p.stages.iter().any(|s| s.shader.hash.starts_with(TERRAIN_CULL)) {
             text.push_str(&self.cull_census());
         }
-        if compute && p.stages.iter().any(|s| s.shader.hash.starts_with(PROP_CULL)) {
+        if compute && p.stages.iter().any(|s| s.shader.hash.starts_with(PROP_CULL) || s.shader.hash.starts_with(PROP_NO_CULL)) {
             text.push_str(&self.lod0_census());
         }
         if !compute && !list_slots().is_empty() {
@@ -3146,6 +3146,7 @@ impl State {
         };
         let (mut missing, mut empty, mut fine) = (0, 0, 0);
         let mut lines = String::new();
+        let mut seen: Vec<u32> = Vec::new();
         for (i, off) in bytes.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).enumerate() {
             let batch = base + u64::from(off);
             let (Some(index), Some(model)) = (word(batch + 12), word(batch + 8)) else {
@@ -3168,6 +3169,48 @@ impl State {
                 }
             } else {
                 fine += 1;
+            }
+            // Each model's parts once, as the cull reads them (its code at
+            // 0x2654..0x29a4): the model's first part (+0x68), where each
+            // level's parts end (+0x6c.., relative to the first: level 0 is
+            // the first part alone, level 1 runs from +0x6c to +0x70, and
+            // so on), the draw of part 0 (+0x88), its level distances
+            // (+0x48); the batch's part table and limit (+0x4c, +0x50).
+            // A part is 12 bytes: one whose word 0 is 0 sends nothing, the
+            // low 24 bits of word 1 are its meshlets.
+            if seen.len() < 1024 && !seen.contains(&model) {
+                seen.push(model);
+                let m = base + u64::from(model);
+                let w = |at: u64| word(at).unwrap_or(u32::MAX);
+                let f = |at: u64| f32::from_bits(w(at));
+                let first = w(m + 0x68);
+                let ends = [w(m + 0x6c), w(m + 0x70), w(m + 0x74), w(m + 0x78)];
+                let (draw0, table, limit) = (w(m + 0x88), w(batch + 0x4c), w(batch + 0x50));
+                let mut parts = String::new();
+                let last = ends.iter().copied().filter(|&e| e < 64).max().unwrap_or(1).max(1);
+                for rel in 0..last.min(16) {
+                    let global = first.wrapping_add(rel);
+                    if global >= limit {
+                        parts.push_str(" (limit)");
+                        break;
+                    }
+                    let p = base + u64::from(table) + 12 * u64::from(global);
+                    let (w0, w1, w2) = (w(p), w(p + 4), w(p + 8));
+                    parts.push_str(&format!(
+                        " {rel}:draw {}:{w0:#x}:{} {:#x}:{w2:#x}",
+                        draw0.wrapping_add(global),
+                        w1 & 0xff_ffff,
+                        w1 >> 24
+                    ));
+                }
+                lines.push_str(&format!(
+                    "\n    ~parts model {m:#x} (batch {i}) first {first} ends {ends:?} draw0 {draw0} +0x80 {} table {table:#x} limit {limit} distances [{} {} {} {}] |{parts}",
+                    w(m + 0x80),
+                    f(m + 0x48),
+                    f(m + 0x4c),
+                    f(m + 0x50),
+                    f(m + 0x54)
+                ));
             }
         }
         format!("\n    ~lod0 {n} batches: level 0 marked {fine}, index -1 {missing}, no parts {empty}{lines}")
@@ -4708,6 +4751,9 @@ const TERRAIN_CULL: &str = "4fb41636";
 /// entry ([`State::lod0_census`]).
 #[cfg(feature = "diagnostics")]
 const PROP_CULL: &str = "17af15c4";
+/// `CS_Prop_BatchNoCull`: the same batches and parts, without the tests.
+#[cfg(feature = "diagnostics")]
+const PROP_NO_CULL: &str = "fdd56d97";
 
 /// ([`State::slots_text`]): `VICTORY_LIST_SLOTS`, hash prefixes separated
 /// by commas, and the terrain's.

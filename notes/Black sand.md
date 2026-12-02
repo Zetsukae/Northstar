@@ -404,3 +404,33 @@ zone becomes near.
   must be read on the card's side, as the indirect records are.
 - Files of the frame listing that show 0 bytes in a folder listing are not
   empty: the game was closed with them open (`wc -c` gives their size).
+- **2026-12-02 the ground does not come from the batch culls at all.**
+  - The batch cull's model data (decoded from its code; all offsets in the
+    model buffer, the whole 185 MB region from 0x20b00000): batch +8 its
+    model, +12 its level-0 entry, +0x4c its part table, +0x50 the part
+    limit; model +0x48 four level distances, +0x68 its first part, +0x6c..
+    where levels end (level 0 is the first part alone), +0x88 the draw of
+    part 0; a part is 12 bytes (word 0 a heap slot, 0: skipped; word 1 low
+    24 bits its meshlets). The `~parts` lines of the listing print it for
+    every model the prop culls (`17af15c4`, `fdd56d97`) read.
+  - **Read it only with `VICTORY_THIN` off.** With it on, our translation
+    runs late and the CPU read sees later frames' data in that per-frame
+    memory (models then seemed to lie inside the meshlet cull's draw-count
+    buffer, every part's word 0 was 0). With it off the data is sane.
+    `VICTORY_THIN` off does not change the black ground (run T0).
+  - With it off, the prop culls' models name 1 of 105 far ground draws and
+    none of the near ones. Making them emit nothing
+    (`VICTORY_KEEP_AT=28800:78`, their first thread check) leaves the
+    ground counts as they were (234 of 517); the same for the tree cull
+    (`VICTORY_KEEP_AT=34816:78`: the big tree on the left is gone, the
+    ground and its black band unchanged).
+  - What writes the ground's counts: `CS_PackInstances` (`c1488f48`, code
+    384 bytes) takes a list of draws (s0+0: index | shift << 29) and turns
+    the instance count in each draw's indirect arguments (s0+16) into
+    groups, `(count + 2^shift - 1) >> shift`. No pass of the frame writes
+    the ground draws' slots before it (no view, root view, copy or written
+    value covers them), so the instance counts are most likely written by
+    the title's CPU into that per-frame memory. Next: read, on the CPU, the
+    count in each listed draw's slot when `CS_PackInstances` is recorded
+    (with `VICTORY_THIN` off): is the near part's count 0 there (the title
+    wrote nothing for it: then why), or is it set and lost on our side?
