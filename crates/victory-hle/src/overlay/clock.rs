@@ -36,6 +36,23 @@ pub fn title_image(base: usize, size: usize) {
     }
     #[cfg(all(windows, feature = "diagnostics"))]
     super::camera::diagnostics();
+    // `VICTORY_WATCH_LOD0=1`: the first nearest-level entry a listed frame
+    // finds at -1 (`victory_gpu`'s `lod0_census`) is watched for writes,
+    // 8 s, with who wrote it (`notes/Black sand.md`).
+    #[cfg(all(windows, feature = "diagnostics"))]
+    if std::env::var_os("VICTORY_WATCH_LOD0").is_some_and(|v| v == "1") {
+        let _ = std::thread::Builder::new().name("northstar-lod0-watch".into()).spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let at = victory_gpu::lod0_watch_wanted();
+                if at != 0 {
+                    tracing::warn!(at = format_args!("{at:#x}"), "nearest-level entry at -1: watched for writes (VICTORY_WATCH_LOD0)");
+                    writer::watch(at, IMAGE[0].load(Relaxed), IMAGE[1].load(Relaxed));
+                    return;
+                }
+            }
+        });
+    }
     // `VICTORY_CLOCK_POKE=<seconds>:<offset>:<u32|f32>:<value>;...`: writes
     // each value into the image at those times and logs the clock after.
     #[cfg(all(windows, feature = "diagnostics"))]

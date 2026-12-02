@@ -3106,10 +3106,71 @@ impl State {
         if compute && p.stages.iter().any(|s| s.shader.hash.starts_with(TERRAIN_CULL)) {
             text.push_str(&self.cull_census());
         }
+        if compute && p.stages.iter().any(|s| s.shader.hash.starts_with(PROP_CULL)) {
+            text.push_str(&self.lod0_census());
+        }
         if !compute && !list_slots().is_empty() {
             text.push_str(&self.slots_text());
         }
         text
+    }
+
+    /// For the frame listing, after a dispatch of the batch cull
+    /// ([`PROP_CULL`], `notes/Black sand.md`): each batch's nearest-level
+    /// entry. From the cull's code: table 1, dword 0 is a buffer of byte
+    /// offsets, one per batch of 64 instances, into the model buffer at
+    /// table 0, dword 688; at a batch's offset + 12 lies the index of its
+    /// nearest level's data (-1: none), and dword 2 of the batch is the
+    /// offset of its model, whose part count is at + 0x6c. A batch with -1
+    /// or 0 is drawn with nothing near the camera. The first such entry's
+    /// address is handed to the write watch (`VICTORY_WATCH_LOD0=1`,
+    /// [`crate::lod0_watch_wanted`]).
+    #[cfg(feature = "diagnostics")]
+    fn lod0_census(&self) -> String {
+        let roots = self.roots_ref(true);
+        let (Some(Root::Table(t0)), Some(Root::Table(t1))) = (roots.first(), roots.get(1)) else {
+            return "\n    ~lod0 no tables 0 and 1".into();
+        };
+        let range = |at: u64| crate::descriptor::view(at).as_ref().and_then(crate::descriptor::host::buffer_range);
+        let (Some((base, _)), Some((list, list_len))) = (range(t0 + 688 * 4), range(*t1)) else {
+            return "\n    ~lod0 the model buffer or the batch list is no buffer".into();
+        };
+        let n = (list_len as usize / 4).min(4096);
+        let mut bytes = vec![0u8; n * 4];
+        if !crate::host::read_into(list as *const u8, &mut bytes) {
+            return format!("\n    ~lod0 the batch list at {list:#x} is unreadable");
+        }
+        let word = |at: u64| {
+            let mut w = [0u8; 4];
+            crate::host::read_into(at as *const u8, &mut w).then(|| u32::from_le_bytes(w))
+        };
+        let (mut missing, mut empty, mut fine) = (0, 0, 0);
+        let mut lines = String::new();
+        for (i, off) in bytes.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).enumerate() {
+            let batch = base + u64::from(off);
+            let (Some(index), Some(model)) = (word(batch + 12), word(batch + 8)) else {
+                continue;
+            };
+            let count = word(base + u64::from(model) + 0x6c).unwrap_or(0);
+            if index == u32::MAX || count == 0 {
+                if index == u32::MAX {
+                    missing += 1;
+                    crate::lod0_watch_offer(batch as usize + 12);
+                } else {
+                    empty += 1;
+                }
+                if lines.len() < 4000 {
+                    lines.push_str(&format!(
+                        "\n    ~lod0 batch {i} at {batch:#x}: level-0 index {index:#x} (entry at {:#x}), model at {:#x}, parts {count}",
+                        batch + 12,
+                        base + u64::from(model)
+                    ));
+                }
+            } else {
+                fine += 1;
+            }
+        }
+        format!("\n    ~lod0 {n} batches: level 0 marked {fine}, index -1 {missing}, no parts {empty}{lines}")
     }
 
     /// For the frame listing, after a dispatch of the terrain's meshlet cull
@@ -4641,6 +4702,12 @@ fn readable(list: &HostList, kind: ResourceType, view: &View) {
 /// ([`State::cull_census`]).
 #[cfg(feature = "diagnostics")]
 const TERRAIN_CULL: &str = "4fb41636";
+
+/// The batch cull of props and terrain (`CS_Prop_BatchCull`), whose
+/// dispatches the frame listing follows with each batch's nearest-level
+/// entry ([`State::lod0_census`]).
+#[cfg(feature = "diagnostics")]
+const PROP_CULL: &str = "17af15c4";
 
 /// ([`State::slots_text`]): `VICTORY_LIST_SLOTS`, hash prefixes separated
 /// by commas, and the terrain's.

@@ -149,6 +149,28 @@ pub fn frame_phase() -> u32 {
 }
 
 /// Frames the title has begun (its frame waits that ended), for logs.
+/// `VICTORY_WATCH_LOD0=1` (diagnostics): the address of a batch's
+/// nearest-level entry found at -1 in a listed frame (`draw.rs`
+/// `lod0_census`), the first one offered, for the runtime's write watch to
+/// take (once). See `notes/Black sand.md`.
+#[cfg(feature = "diagnostics")]
+static LOD0_WATCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(feature = "diagnostics")]
+pub(crate) fn lod0_watch_offer(at: usize) {
+    if std::env::var_os("VICTORY_WATCH_LOD0").is_some_and(|v| v == "1") {
+        let _ = LOD0_WATCH.compare_exchange(0, at, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The address [`lod0_watch_offer`] was given, taken once (0: none yet).
+#[cfg(feature = "diagnostics")]
+pub fn lod0_watch_wanted() -> usize {
+    use std::sync::atomic::Ordering::Relaxed;
+    let at = LOD0_WATCH.load(Relaxed);
+    if at != 0 && at != usize::MAX && LOD0_WATCH.compare_exchange(at, usize::MAX, Relaxed, Relaxed).is_ok() { at } else { 0 }
+}
+
 pub fn frames_begun() -> u64 {
     frame::current()
 }
