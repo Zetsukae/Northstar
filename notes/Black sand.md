@@ -434,3 +434,21 @@ zone becomes near.
     count in each listed draw's slot when `CS_PackInstances` is recorded
     (with `VICTORY_THIN` off): is the near part's count 0 there (the title
     wrote nothing for it: then why), or is it set and lost on our side?
+- **2026-12-02 the CPU does not write the ground's counts either** (run Q0,
+  `VICTORY_THIN` off; new `~pack` lines after each `CS_PackInstances`: the
+  draws in its list and the instance count each holds in title memory when
+  it is recorded). Two packs a frame (199 and 632 draws). Only 19 of 112 far
+  ground draws are in a pack list, with count 0 in title memory, and they
+  run all the same (draw 400: 0 there, 1 group on the card); 2 of 10 near
+  ones are listed, also 0. So the far ground's groups come from the meshlet
+  cull's records after all, from a producer that is neither batch cull
+  (both knocked out above without a change) nor the CPU's counts. The
+  earlier finding "no pass writes the ground's slots" was too quick: the
+  meshlet cull does, from records.
+- Next: read the meshlet cull's input records **on the card** (copied to a
+  read-back buffer just before its dispatch, as the indirect records are),
+  tally them by draw: whether the near part's draws are named at all, and
+  which records name the far ground's (their heap slot and instance words
+  say which pass wrote them). The records buffer is 2 MB, written by every
+  batch cull of the frame and perhaps by records the title leaves from an
+  earlier pass or frame.

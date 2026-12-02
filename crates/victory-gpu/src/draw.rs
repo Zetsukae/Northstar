@@ -3109,10 +3109,54 @@ impl State {
         if compute && p.stages.iter().any(|s| s.shader.hash.starts_with(PROP_CULL) || s.shader.hash.starts_with(PROP_NO_CULL)) {
             text.push_str(&self.lod0_census());
         }
+        if compute && p.stages.iter().any(|s| s.shader.hash.starts_with(PACK_INSTANCES)) {
+            text.push_str(&self.pack_census());
+        }
         if !compute && !list_slots().is_empty() {
             text.push_str(&self.slots_text());
         }
         text
+    }
+
+    /// For the frame listing, after a dispatch of `CS_PackInstances`
+    /// ([`PACK_INSTANCES`], `notes/Black sand.md`): the draws it packs and
+    /// the instance count each holds in title memory as the dispatch is
+    /// recorded. From its code: table 0, dword 0 is the list of draws
+    /// (index | shift << 29); dword 16 the indirect arguments, 16 bytes a
+    /// draw, whose first word holds the instance count, turned into groups
+    /// `(count + 2^shift - 1) >> shift`. (Beach, 2026-12-02: 0 in title
+    /// memory for the ground's draws, near and far alike, and most far ones
+    /// are not in its list: their groups come from the meshlet cull.)
+    /// Read with `VICTORY_THIN` off (translated late, the CPU read sees
+    /// later frames).
+    #[cfg(feature = "diagnostics")]
+    fn pack_census(&self) -> String {
+        let Some(Root::Table(t0)) = self.roots_ref(true).first() else {
+            return "\n    ~pack no table 0".into();
+        };
+        let range = |at: u64| crate::descriptor::view(at).as_ref().and_then(crate::descriptor::host::buffer_range);
+        let (Some((list, list_len)), Some((args, args_len))) = (range(*t0), range(t0 + 16 * 4)) else {
+            return "\n    ~pack the list or the arguments are no buffer".into();
+        };
+        let n = (list_len as usize / 4).min(8192);
+        let mut bytes = vec![0u8; n * 4];
+        if !crate::host::read_into(list as *const u8, &mut bytes) {
+            return format!("\n    ~pack the list at {list:#x} is unreadable");
+        }
+        let mut entries = String::new();
+        let mut shown = 0;
+        for e in bytes.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())) {
+            let (index, shift) = (e & 0x1fff_ffff, e >> 29);
+            let at = 16 * u64::from(index);
+            if e == 0 && shown > 0 || at + 4 > args_len {
+                continue;
+            }
+            let mut w = [0u8; 4];
+            let count = crate::host::read_into((args + at) as *const u8, &mut w).then(|| u32::from_le_bytes(w));
+            entries.push_str(&format!(" {index}/{shift}={}", count.map_or("?".to_string(), |c| c.to_string())));
+            shown += 1;
+        }
+        format!("\n    ~pack arguments at {args:#x}, {shown} draws (index/shift=instances):{entries}")
     }
 
     /// For the frame listing, after a dispatch of the batch cull
@@ -4754,6 +4798,9 @@ const PROP_CULL: &str = "17af15c4";
 /// `CS_Prop_BatchNoCull`: the same batches and parts, without the tests.
 #[cfg(feature = "diagnostics")]
 const PROP_NO_CULL: &str = "fdd56d97";
+/// `CS_PackInstances` ([`State::pack_census`]).
+#[cfg(feature = "diagnostics")]
+const PACK_INSTANCES: &str = "c1488f48";
 
 /// ([`State::slots_text`]): `VICTORY_LIST_SLOTS`, hash prefixes separated
 /// by commas, and the terrain's.
